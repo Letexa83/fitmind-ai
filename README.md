@@ -1,56 +1,43 @@
-# Welcome to your Expo app 👋
+# FitMind AI
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Персональный дневник силовых и кардиотренировок для Android. Сейчас готов только визуальный каркас: тёмная тема, нижнее меню и демонстрационные карточки на экране «Сегодня».
 
-## Get started
+База тренировок, запись подходов и ИИ-тренер ещё не подключены. Цифры на главном экране — примеры, они подписаны как демонстрационные данные.
 
-1. Install dependencies
+## Что нужно на компьютере
 
-   ```bash
-   npm install
-   ```
+- Node.js 22 или новее.
+- Телефон Android и приложение Expo Go. Для Expo SDK 58 нужна свежая версия Expo Go. Если магазин приложений ещё отдаёт старую сборку, обновите Expo Go или напишите, и мы отдельно соберём установочный файл.
 
-2. Start the app
+## Запуск
 
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+В папке проекта выполните:
 
 ```bash
-npm run reset-project
+npm install
+npx expo start
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+В терминале появится QR-код.
 
-### Other setup steps
+1. Установите на телефон [Expo Go](https://expo.dev/go) из магазина приложений.
+2. Телефон и компьютер должны быть в одной сети Wi-Fi.
+3. Откройте Expo Go и отсканируйте QR-код из терминала.
+4. Если QR-код не открывается, в терминале нажмите `s` и выберите туннель, либо введите показанный адрес вручную в Expo Go.
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+Остановить сервер: в терминале нажмите `Ctrl+C`.
 
-## Learn more
+## Что должно быть видно на телефоне
 
-To learn more about developing your project with Expo, look at the following resources:
+- Тёмный фон и нижнее меню из пяти разделов: Сегодня, Программа, Упражнения, Прогресс, ИИ-тренер.
+- На экране «Сегодня»: название FitMind AI, текущая дата, карточки с меткой «Демо», кнопка «Начать тренировку» и иконка настроек.
+- Остальные разделы пока показывают только название и текст о временном экране.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Проверки
 
-## Join the community
+```bash
+npx tsc --noEmit
+npx expo-doctor
+```
 
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Линтер в проекте пока не настроен: команда `npm run lint` завершится с сообщением, что ESLint не установлен. Тестов пока нет.
