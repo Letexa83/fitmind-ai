@@ -1,16 +1,5 @@
-import { DarkTheme, type Theme } from '@react-navigation/native';
+import { createNavigationTheme } from '@/theme/create-navigation-theme';
+import { darkPalette } from '@/theme/palettes';
 
-import { palette } from '@/theme/palette';
-
-export const navigationTheme: Theme = {
-  ...DarkTheme,
-  colors: {
-    ...DarkTheme.colors,
-    primary: palette.primary,
-    background: palette.background,
-    card: palette.card,
-    text: palette.text,
-    border: palette.border,
-    notification: palette.ai,
-  },
-};
+/** Тема навигации по умолчанию до загрузки настроек. */
+export const navigationTheme = createNavigationTheme(darkPalette, true);

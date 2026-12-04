@@ -1,7 +1,3 @@
-/** Зафиксированные примеры для визуального каркаса. Это не данные пользователя. */
-export const DEMO_DATA_NOTICE =
-  'Демонстрационные данные. Это пример интерфейса, а не ваши тренировки.';
-
 export type DemoDayStatus = 'completed' | 'planned' | 'missed' | 'empty';
 
 export const demoDayStatusLabel: Record<DemoDayStatus, string> = {
@@ -11,22 +7,30 @@ export const demoDayStatusLabel: Record<DemoDayStatus, string> = {
   empty: 'Нет',
 };
 
-/** Пример недели: статусы не зависят от реальных тренировок. */
-export const demoWeekStatuses: readonly DemoDayStatus[] = [
-  'completed',
-  'completed',
-  'missed',
-  'planned',
-  'planned',
-  'empty',
-  'empty',
-];
+/**
+ * Демо-статусы привязаны к дню недели (0 = воскресенье … 6 = суббота),
+ * а не к позиции в ряду — иначе при «неделя с воскресенья» точки съезжают.
+ */
+export const demoWeekStatusByWeekday: Readonly<Record<number, DemoDayStatus>> = {
+  0: 'empty',
+  1: 'completed',
+  2: 'completed',
+  3: 'missed',
+  4: 'planned',
+  5: 'planned',
+  6: 'empty',
+};
+
+export function getDemoStatusForWeekday(weekday: number): DemoDayStatus {
+  return demoWeekStatusByWeekday[weekday] ?? 'empty';
+}
 
 export const demoPlannedWorkout = {
   programName: 'Снижение веса, верх тела',
   exercises: ['Жим гантелей лёжа', 'Тяга верхнего блока', 'Плавание брассом'],
 };
 
+/** Только вымышленные метрики тренировок — без реального веса пользователя. */
 export const demoWeekActivity = {
   completedWorkouts: 2,
   plannedWorkouts: 4,
@@ -34,7 +38,6 @@ export const demoWeekActivity = {
   strengthVolumeKg: 2400,
   swimMeters: 600,
   bikeKm: 8,
-  lastWeightKg: '98,4',
 };
 
 export const demoCoach = {

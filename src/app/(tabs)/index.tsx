@@ -1,50 +1,114 @@
-import { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
-import { Button, IconButton, Snackbar, Text } from 'react-native-paper';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState, ScrollView, StyleSheet, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
+import { Button, IconButton, Text } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { DemoNotice } from '@/components/demo-notice';
+import { ActivityMetric } from '@/components/activity-metric';
+import { FloatingScheduleDialog } from '@/components/schedule-dialogs';
 import { SectionCard } from '@/components/section-card';
+import { useScheduleActions, WorkoutActionRow } from '@/components/schedule-action-host';
+import { getLatestWeightKg } from '@/database/repositories/measurements-repository';
+import { demoCoach } from '@/features/today/demo-today';
+import { loadTodayDashboard, type TodayDashboard } from '@/features/today/load-today';
+import { runScheduleMaintenance } from '@/features/schedule/maintain-schedule';
+import { weekdayOfLocalDate, weekdayShortLabel } from '@/features/schedule/local-dates';
 import {
-  demoCoach,
-  demoDayStatusLabel,
-  demoPlannedWorkout,
-  demoWeekActivity,
-  demoWeekStatuses,
-  type DemoDayStatus,
-} from '@/features/today/demo-today';
-import { palette } from '@/theme/palette';
-import { formatLongDate, getCurrentWeek } from '@/utils/calendar';
-
-const statusColor: Record<DemoDayStatus, string> = {
-  completed: palette.success,
-  planned: palette.primary,
-  missed: palette.warning,
-  empty: palette.textMuted,
-};
+  countWorkoutsOnDate,
+  peekFloatingQueue,
+  scheduleFloatingWorkout,
+  type FloatingQueuePreview,
+} from '@/features/schedule/schedule-floating';
+import { primaryScheduleMark, scheduleMark } from '@/features/schedule/status-mark';
+import { useResolvedTheme } from '@/hooks/use-resolved-theme';
+import { useAppStore } from '@/stores/app-store';
+import { formatDisplayDateWithWeekday } from '@/utils/display-date';
+import { toLocalDateString } from '@/utils/datetime';
+import { errorMessage } from '@/utils/error-message';
+import { formatWeightKg } from '@/utils/number-input';
 
 export default function TodayScreen() {
+  const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
-  const [snackbarVisible, setSnackbarVisible] = useState(false);
-  const today = useMemo(() => new Date(), []);
-  const week = useMemo(() => getCurrentWeek(today), [today]);
+  const { palette, isDark } = useResolvedTheme();
+  const weekStartsOn = useAppStore((state) => state.settings.weekStartsOn);
+  const profile = useAppStore((state) => state.profile);
+  const [latestWeightKg, setLatestWeightKg] = useState<number | null>(null);
+  const [dashboard, setDashboard] = useState<TodayDashboard | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [queue, setQueue] = useState<FloatingQueuePreview | null>(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduleBusy, setScheduleBusy] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [conflictCount, setConflictCount] = useState(0);
+
+  const refresh = useCallback(async () => {
+    const today = toLocalDateString();
+    let warning: string | null = null;
+    try {
+      await runScheduleMaintenance(db);
+    } catch (error) {
+      warning = errorMessage(error);
+    }
+    try {
+      const [data, weight, floatingQueue] = await Promise.all([
+        loadTodayDashboard(db, { today, weekStartsOn }),
+        getLatestWeightKg(db),
+        peekFloatingQueue(db),
+      ]);
+      setDashboard(data);
+      setLatestWeightKg(weight);
+      setQueue(floatingQueue);
+      setMessage(warning);
+    } catch (error) {
+      setMessage(errorMessage(error));
+    }
+  }, [db, weekStartsOn]);
+
+  const actions = useScheduleActions(() => {
+    void refresh();
+  });
+
+  useFocusEffect(
+    useCallback(() => {
+      void refresh();
+    }, [refresh]),
+  );
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void refresh();
+      }
+    });
+    return () => subscription.remove();
+  }, [refresh]);
+
+  const realWeightKg = latestWeightKg ?? profile?.currentWeightKg ?? null;
+  const realWeightLabel = realWeightKg !== null ? formatWeightKg(realWeightKg) : null;
+  const plannedToday =
+    dashboard?.todayWorkouts.filter((view) => view.workout.status === 'PLANNED') ?? [];
+  const visibleToday =
+    dashboard?.todayWorkouts.filter((view) => view.workout.status !== 'EXCLUDED_FROM_PLAN') ?? [];
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, { backgroundColor: palette.background }]}>
       <ScrollView
-        contentContainerStyle={[
-          styles.content,
-          { paddingTop: insets.top + 8, paddingBottom: 24 },
-        ]}>
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + 8, paddingBottom: 16 }]}>
         <View style={styles.header}>
           <View style={styles.headerText}>
-            <Text variant="headlineMedium" style={styles.title}>
+            <Text variant="headlineSmall" style={{ color: palette.text }}>
               FitMind AI
             </Text>
-            <Text variant="bodyLarge" style={styles.date}>
-              {formatLongDate(today)}
+            <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+              {dashboard ? formatDisplayDateWithWeekday(dashboard.today) : ''}
             </Text>
+            {realWeightLabel ? (
+              <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+                {`Вес ${realWeightLabel} кг`}
+              </Text>
+            ) : null}
           </View>
           <IconButton
             accessibilityLabel="Настройки"
@@ -52,109 +116,216 @@ export default function TodayScreen() {
             iconColor={palette.text}
             mode="contained"
             onPress={() => router.push('/settings')}
-            size={24}
-            style={styles.settingsButton}
+            size={22}
+            style={[styles.settingsButton, { backgroundColor: palette.card }]}
           />
         </View>
 
-        <DemoNotice />
+        {message ? (
+          <Text variant="bodyMedium" style={{ color: palette.error }}>
+            {message}
+          </Text>
+        ) : null}
 
-        <SectionCard title="Запланированная тренировка">
-          <Text variant="bodyLarge" style={styles.value}>
-            {demoPlannedWorkout.programName}
+        {!dashboard ? (
+          <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+            Загрузка плана…
           </Text>
-          <Text variant="labelLarge" style={styles.muted}>
-            Упражнения
-          </Text>
-          {demoPlannedWorkout.exercises.map((exercise) => (
-            <Text key={exercise} variant="bodyLarge" style={styles.value}>
-              {`• ${exercise}`}
+        ) : null}
+
+        {dashboard && !dashboard.activeProgram ? (
+          <SectionCard title="Нет активной программы">
+            <Text variant="bodyMedium" style={{ color: palette.text }}>
+              Создайте программу, добавьте день и опубликуйте её. Затем сделайте программу активной.
             </Text>
-          ))}
-        </SectionCard>
+            <Button mode="contained" onPress={() => router.push('/program')}>
+              Перейти в План
+            </Button>
+          </SectionCard>
+        ) : null}
 
-        <Button
-          contentStyle={styles.startButtonContent}
-          mode="contained"
-          onPress={() => setSnackbarVisible(true)}
-          style={styles.startButton}>
-          Начать тренировку
-        </Button>
+        {dashboard?.missedCount ? (
+          <SectionCard title="Пропуски" accentColor={palette.warning}>
+            <Text variant="bodyMedium" style={{ color: palette.text }}>
+              {`Пропущено на этой неделе: ${dashboard.missedCount}. Это отметка календаря.`}
+            </Text>
+          </SectionCard>
+        ) : null}
 
-        <SectionCard title="Недельная активность">
-          <Text variant="bodyMedium" style={styles.muted}>
-            {`Тренировки: ${demoWeekActivity.completedWorkouts} из ${demoWeekActivity.plannedWorkouts}`}
-          </Text>
-          <Text variant="bodyMedium" style={styles.muted}>
-            {`Продолжительность: ${demoWeekActivity.durationMinutes} мин`}
-          </Text>
-          <Text variant="bodyMedium" style={styles.muted}>
-            {`Силовой объём: ${demoWeekActivity.strengthVolumeKg} кг`}
-          </Text>
-          <Text variant="bodyMedium" style={styles.muted}>
-            {`Плавание: ${demoWeekActivity.swimMeters} м`}
-          </Text>
-          <Text variant="bodyMedium" style={styles.muted}>
-            {`Велотренажёр: ${demoWeekActivity.bikeKm} км`}
-          </Text>
-          <Text variant="bodyMedium" style={styles.muted}>
-            {`Последний вес: ${demoWeekActivity.lastWeightKg} кг`}
-          </Text>
+        {dashboard?.activeProgram && visibleToday.length === 0 ? (
+          <SectionCard title="Сегодня отдых">
+            <Text variant="bodyMedium" style={{ color: palette.text }}>
+              На сегодня тренировка не запланирована.
+            </Text>
+            {dashboard.nearest ? (
+              <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+                {`Ближайшая: ${dashboard.nearest.templateName}, ${formatDisplayDateWithWeekday(dashboard.nearest.workout.localDate)}.`}
+              </Text>
+            ) : (
+              <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+                {dashboard.activeProgram.scheduleMode === 'floating'
+                  ? 'Плавающий график: назначьте следующую тренировку вручную.'
+                  : 'В ближайшем горизонте плана тренировок нет. Проверьте дни недели в программе.'}
+              </Text>
+            )}
+            {dashboard.activeProgram.scheduleMode === 'floating' ? (
+              <Button
+                mode="contained"
+                onPress={() => {
+                  setScheduleError(null);
+                  void countWorkoutsOnDate(db, dashboard.today, dashboard.activeProgram?.id).then(
+                    setConflictCount,
+                  );
+                  setScheduleOpen(true);
+                }}>
+                Запланировать тренировку
+              </Button>
+            ) : null}
+          </SectionCard>
+        ) : null}
 
-          <View style={styles.weekRow}>
-            {week.map((day, index) => {
-              const status = demoWeekStatuses[index] ?? 'empty';
-              return (
-                <View
-                  accessibilityLabel={`${day.label}, ${demoDayStatusLabel[status]}`}
-                  key={day.label}
-                  style={[styles.weekDay, day.isToday ? styles.weekDayToday : null]}>
-                  <Text variant="labelMedium" style={styles.weekLabel}>
-                    {day.label}
-                  </Text>
-                  <Text variant="titleSmall" style={styles.value}>
-                    {day.dayNumber}
-                  </Text>
-                  <View style={[styles.statusDot, { backgroundColor: statusColor[status] }]} />
-                  <Text variant="labelSmall" style={{ color: statusColor[status] }}>
-                    {demoDayStatusLabel[status]}
-                  </Text>
-                </View>
-              );
-            })}
+        {visibleToday.map((view) => {
+          const mark = scheduleMark(view.workout);
+          return (
+            <SectionCard key={view.workout.id} title={view.templateName} accentColor={mark.color}>
+              <Text variant="bodyMedium" style={{ color: mark.color }}>
+                {mark.label}
+              </Text>
+              <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+                {view.programName}
+              </Text>
+              {view.workout.isRescheduled ? (
+                <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+                  {`Исходная дата: ${formatDisplayDateWithWeekday(view.workout.originalLocalDate)}`}
+                </Text>
+              ) : null}
+              {view.items.map((item) => (
+                <Text key={item.id} variant="bodyMedium" style={{ color: palette.textMuted }}>
+                  {`• ${item.name} — ${item.summary}`}
+                </Text>
+              ))}
+              <WorkoutActionRow view={view} actions={actions} />
+            </SectionCard>
+          );
+        })}
+
+        {plannedToday.length > 0 ? (
+          <View style={styles.startBlock}>
+            <Button mode="contained" disabled style={styles.startButton}>
+              Начать тренировку
+            </Button>
+            <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+              На следующем этапе
+            </Text>
           </View>
-        </SectionCard>
+        ) : null}
 
-        <SectionCard accentColor={palette.ai} title="ИИ-тренер">
-          <Text variant="bodyLarge" style={styles.value}>
-            {demoCoach.hasNewRecommendation
-              ? 'Есть новая рекомендация'
-              : 'Новых рекомендаций нет'}
+        {realWeightLabel ? (
+          <SectionCard title="Последний вес">
+            <Text variant="headlineSmall" style={{ color: palette.text }}>
+              {`${realWeightLabel} кг`}
+            </Text>
+            <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+              Из журнала измерений на этом телефоне.
+            </Text>
+          </SectionCard>
+        ) : null}
+
+        {dashboard?.activeProgram ? (
+          <SectionCard title="Неделя в календаре">
+            <View style={styles.metricsGrid}>
+              <ActivityMetric label="План" value={String(dashboard.weekCounts.planned)} />
+              <ActivityMetric label="Отменено" value={String(dashboard.weekCounts.cancelled)} />
+              <ActivityMetric label="Пропущено" value={String(dashboard.weekCounts.missed)} />
+              <ActivityMetric label="Перенесено" value={String(dashboard.weekCounts.rescheduled)} />
+            </View>
+            <View style={styles.weekRow}>
+              {dashboard.weekDates.map((date) => {
+                const dayWorkouts = dashboard.weekWorkouts.filter(
+                  (view) => view.workout.localDate === date,
+                );
+                const mark = primaryScheduleMark(dayWorkouts.map((item) => item.workout));
+                const label = mark?.shortLabel ?? 'Нет';
+                const color = mark?.color ?? palette.textMuted;
+                const isToday = date === dashboard.today;
+                return (
+                  <View
+                    key={date}
+                    accessibilityLabel={`${weekdayShortLabel(weekdayOfLocalDate(date))}, ${label}`}
+                    style={[
+                      styles.weekDay,
+                      isToday ? { backgroundColor: isDark ? '#243044' : '#DBEAFE' } : null,
+                    ]}>
+                    <Text variant="labelSmall" style={{ color: palette.textMuted }}>
+                      {weekdayShortLabel(weekdayOfLocalDate(date))}
+                    </Text>
+                    <Text variant="titleSmall" style={{ color: palette.text }}>
+                      {Number(date.slice(8))}
+                    </Text>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        { backgroundColor: mark ? color : 'transparent', borderColor: color },
+                      ]}
+                    />
+                    <Text variant="labelSmall" style={{ color, fontSize: 10 }}>
+                      {label}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          </SectionCard>
+        ) : null}
+
+        <SectionCard accentColor={palette.ai} showDemoBadge title="ИИ-тренер">
+          <Text variant="bodyMedium" style={{ color: palette.text }}>
+            {demoCoach.hasNewRecommendation ? 'Есть новая рекомендация' : 'Новых рекомендаций нет'}
           </Text>
-          <Text variant="bodyMedium" style={styles.muted}>
+          <Text variant="bodySmall" style={{ color: palette.textMuted }}>
             {demoCoach.summary}
           </Text>
         </SectionCard>
       </ScrollView>
-
-      <Snackbar
-        duration={4000}
-        onDismiss={() => setSnackbarVisible(false)}
-        visible={snackbarVisible}
-        wrapperStyle={{ paddingBottom: 8 }}>
-        Запись тренировки ещё не реализована. Это демонстрационный экран.
-      </Snackbar>
+      <FloatingScheduleDialog
+        visible={scheduleOpen}
+        busy={scheduleBusy}
+        error={scheduleError}
+        templateName={queue?.templateName ?? null}
+        conflictCount={conflictCount}
+        onDismiss={() => setScheduleOpen(false)}
+        onPreviewDate={(localDate) => {
+          void countWorkoutsOnDate(db, localDate, dashboard?.activeProgram?.id).then(
+            setConflictCount,
+          );
+        }}
+        onConfirm={(input) => {
+          setScheduleBusy(true);
+          setScheduleError(null);
+          void scheduleFloatingWorkout(db, input)
+            .then(async () => {
+              setScheduleOpen(false);
+              await refresh();
+            })
+            .catch((error: unknown) => {
+              setScheduleError(errorMessage(error));
+            })
+            .finally(() => {
+              setScheduleBusy(false);
+            });
+        }}
+      />
+      {actions.dialogs}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
-    backgroundColor: palette.background,
     flex: 1,
   },
   content: {
-    gap: 16,
+    gap: 12,
     paddingHorizontal: 16,
   },
   header: {
@@ -165,51 +336,39 @@ const styles = StyleSheet.create({
   },
   headerText: {
     flex: 1,
-    gap: 4,
-  },
-  title: {
-    color: palette.text,
-  },
-  date: {
-    color: palette.textMuted,
+    gap: 2,
   },
   settingsButton: {
-    backgroundColor: palette.card,
-    height: 48,
+    height: 44,
     margin: 0,
-    width: 48,
+    width: 44,
   },
-  value: {
-    color: palette.text,
-  },
-  muted: {
-    color: palette.textMuted,
+  startBlock: {
+    gap: 4,
   },
   startButton: {
     borderRadius: 12,
   },
-  startButtonContent: {
-    minHeight: 48,
+  metricsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   weekRow: {
     flexDirection: 'row',
     gap: 4,
+    marginTop: 4,
   },
   weekDay: {
     alignItems: 'center',
     borderRadius: 8,
     flex: 1,
     gap: 2,
-    paddingVertical: 6,
-  },
-  weekDayToday: {
-    backgroundColor: '#243044',
-  },
-  weekLabel: {
-    color: palette.textMuted,
+    paddingVertical: 4,
   },
   statusDot: {
     borderRadius: 4,
+    borderWidth: 1,
     height: 8,
     width: 8,
   },

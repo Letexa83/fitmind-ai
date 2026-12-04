@@ -2,7 +2,7 @@ import { StyleSheet, View } from 'react-native';
 import { Text } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { palette } from '@/theme/palette';
+import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 
 type PlaceholderScreenProps = {
   title: string;
@@ -10,13 +10,18 @@ type PlaceholderScreenProps = {
 
 export function PlaceholderScreen({ title }: PlaceholderScreenProps) {
   const insets = useSafeAreaInsets();
+  const { palette } = useResolvedTheme();
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + 24 }]}>
-      <Text variant="headlineMedium" style={styles.title}>
+    <View
+      style={[
+        styles.screen,
+        { backgroundColor: palette.background, paddingTop: insets.top + 24 },
+      ]}>
+      <Text variant="headlineMedium" style={{ color: palette.text }}>
         {title}
       </Text>
-      <Text variant="bodyLarge" style={styles.body}>
+      <Text variant="bodyLarge" style={{ color: palette.textMuted }}>
         Временный экран. Содержимое раздела появится на следующем этапе.
       </Text>
     </View>
@@ -25,15 +30,8 @@ export function PlaceholderScreen({ title }: PlaceholderScreenProps) {
 
 const styles = StyleSheet.create({
   screen: {
-    backgroundColor: palette.background,
     flex: 1,
     gap: 12,
     paddingHorizontal: 20,
-  },
-  title: {
-    color: palette.text,
-  },
-  body: {
-    color: palette.textMuted,
   },
 });

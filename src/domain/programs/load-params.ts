@@ -1,0 +1,58 @@
+import { z } from 'zod';
+
+import { DUMBBELL_WEIGHT_MODES } from '@/domain/exercises/constants';
+import { SWIM_STROKES } from '@/domain/programs/constants';
+
+const optionalNote = z.string().trim().max(1000).nullable();
+
+export const strengthPlanParamsSchema = z
+  .object({
+    kind: z.literal('strength'),
+    sets: z.number().int().min(1).max(30),
+    minReps: z.number().int().min(1).max(200),
+    maxReps: z.number().int().min(1).max(200),
+    weightKg: z.number().min(0).max(1000).nullable(),
+    restSeconds: z.number().int().min(0).max(3600).nullable(),
+    targetRir: z.number().int().min(0).max(10).nullable(),
+    dumbbellWeightMode: z.enum(DUMBBELL_WEIGHT_MODES).nullable(),
+    notes: optionalNote,
+  })
+  .superRefine((value, context) => {
+    if (value.maxReps < value.minReps) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Максимум повторений не может быть меньше минимума.',
+        path: ['maxReps'],
+      });
+    }
+  });
+
+export const swimmingPlanParamsSchema = z.object({
+  kind: z.literal('swimming'),
+  distanceMeters: z.number().int().min(1).max(20000),
+  durationSeconds: z.number().int().min(1).max(86400).nullable(),
+  poolLengthMeters: z.number().int().min(1).max(100),
+  stroke: z.enum(SWIM_STROKES),
+  targetIntensity: z.number().int().min(1).max(10).nullable(),
+  notes: optionalNote,
+});
+
+export const bikePlanParamsSchema = z.object({
+  kind: z.literal('bike'),
+  distanceMeters: z.number().int().min(1).max(500000),
+  durationSeconds: z.number().int().min(1).max(86400),
+  resistanceLevel: z.number().int().min(1).max(40),
+  targetIntensity: z.number().int().min(1).max(10).nullable(),
+  notes: optionalNote,
+});
+
+export const planLoadParamsSchema = z.discriminatedUnion('kind', [
+  strengthPlanParamsSchema,
+  swimmingPlanParamsSchema,
+  bikePlanParamsSchema,
+]);
+
+export type StrengthPlanParams = z.infer<typeof strengthPlanParamsSchema>;
+export type SwimmingPlanParams = z.infer<typeof swimmingPlanParamsSchema>;
+export type BikePlanParams = z.infer<typeof bikePlanParamsSchema>;
+export type PlanLoadParams = z.infer<typeof planLoadParamsSchema>;

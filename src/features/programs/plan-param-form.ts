@@ -1,0 +1,120 @@
+import type { Exercise } from '@/domain/exercises/schemas';
+import type { SwimStroke } from '@/domain/programs/constants';
+import {
+  planLoadParamsSchema,
+  type PlanLoadParams,
+} from '@/domain/programs/load-params';
+import { parseDecimalInput } from '@/utils/number-input';
+
+export type PlanParamForm = {
+  sets: string;
+  minReps: string;
+  maxReps: string;
+  weightKg: string;
+  distanceMeters: string;
+  poolLengthMeters: string;
+  stroke: SwimStroke;
+  durationMinutes: string;
+  resistanceLevel: string;
+  bikeDistanceMeters: string;
+};
+
+export function emptyPlanParamForm(exercise: Exercise): PlanParamForm {
+  return {
+    sets: '3',
+    minReps: '8',
+    maxReps: '12',
+    weightKg: '',
+    distanceMeters: exercise.loadKind === 'swimming' ? '500' : '5000',
+    poolLengthMeters: '25',
+    stroke: 'breaststroke',
+    durationMinutes: '20',
+    resistanceLevel: '5',
+    bikeDistanceMeters: '5000',
+  };
+}
+
+export function planParamFormFromParams(params: PlanLoadParams): PlanParamForm {
+  if (params.kind === 'strength') {
+    return {
+      ...emptyPlanParamForm({ loadKind: 'strength' } as Exercise),
+      sets: String(params.sets),
+      minReps: String(params.minReps),
+      maxReps: String(params.maxReps),
+      weightKg: params.weightKg === null ? '' : String(params.weightKg).replace('.', ','),
+    };
+  }
+  if (params.kind === 'swimming') {
+    return {
+      ...emptyPlanParamForm({ loadKind: 'swimming' } as Exercise),
+      distanceMeters: String(params.distanceMeters),
+      poolLengthMeters: String(params.poolLengthMeters),
+      stroke: params.stroke,
+    };
+  }
+  return {
+    ...emptyPlanParamForm({ loadKind: 'bike' } as Exercise),
+    bikeDistanceMeters: String(params.distanceMeters),
+    durationMinutes: String(Math.max(1, Math.round(params.durationSeconds / 60))),
+    resistanceLevel: String(params.resistanceLevel),
+  };
+}
+
+export function buildPlanParams(exercise: Exercise, form: PlanParamForm): PlanLoadParams {
+  if (exercise.loadKind === 'swimming') {
+    return planLoadParamsSchema.parse({
+      kind: 'swimming',
+      distanceMeters: parseRequiredInt(form.distanceMeters, 'Дистанция', 1, 20000),
+      durationSeconds: null,
+      poolLengthMeters: parseRequiredInt(form.poolLengthMeters, 'Длина бассейна', 1, 100),
+      stroke: form.stroke,
+      targetIntensity: null,
+      notes: null,
+    });
+  }
+  if (exercise.loadKind === 'bike') {
+    const minutes = parseRequiredInt(form.durationMinutes, 'Длительность', 1, 300);
+    return planLoadParamsSchema.parse({
+      kind: 'bike',
+      distanceMeters: parseRequiredInt(form.bikeDistanceMeters, 'Дистанция', 1, 500000),
+      durationSeconds: minutes * 60,
+      resistanceLevel: parseRequiredInt(form.resistanceLevel, 'Уровень нагрузки', 1, 40),
+      targetIntensity: null,
+      notes: null,
+    });
+  }
+
+  const weightText = form.weightKg.trim();
+  let weightKg: number | null = null;
+  if (weightText.length > 0) {
+    const parsed = parseDecimalInput(weightText);
+    if (parsed === null || parsed < 0 || parsed > 1000) {
+      throw new Error('Вес: число от 0 до 1000.');
+    }
+    weightKg = parsed;
+  }
+
+  return planLoadParamsSchema.parse({
+    kind: 'strength',
+    sets: parseRequiredInt(form.sets, 'Подходы', 1, 30),
+    minReps: parseRequiredInt(form.minReps, 'Повторения от', 1, 200),
+    maxReps: parseRequiredInt(form.maxReps, 'Повторения до', 1, 200),
+    weightKg,
+    restSeconds: exercise.recommendedRestSeconds,
+    targetRir: null,
+    dumbbellWeightMode: exercise.category === 'dumbbells' ? exercise.dumbbellWeightMode : null,
+    notes: null,
+  });
+}
+
+function parseRequiredInt(value: string, label: string, min: number, max: number): number {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`${label}: укажите целое число.`);
+  }
+  const parsed = Number(trimmed);
+  if (parsed < min || parsed > max) {
+    throw new Error(`${label}: допустимо от ${min} до ${max}.`);
+  }
+  return parsed;
+}

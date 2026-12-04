@@ -1,0 +1,93 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+
+import { applyMigration001 } from './migrations/001_initial';
+import { applyMigration002 } from './migrations/002_exercises_programs_schedule';
+import { applyMigration003 } from './migrations/003_schedule_admin_and_timezone';
+import { applyMigration004 } from './migrations/004_program_duration_days';
+import { seedStage3ReferenceData } from './seeds/stage3-seed';
+
+export type MigrationStep = {
+  version: number;
+  name: string;
+  apply: (db: SQLiteDatabase) => Promise<void>;
+};
+
+/** Порядок важен: каждая миграция поднимает схему ровно на одну версию. */
+export const MIGRATIONS: readonly MigrationStep[] = [
+  {
+    version: 1,
+    name: '001_initial',
+    apply: applyMigration001,
+  },
+  {
+    version: 2,
+    name: '002_exercises_programs_schedule',
+    apply: applyMigration002,
+  },
+  {
+    version: 3,
+    name: '003_schedule_admin_and_timezone',
+    apply: applyMigration003,
+  },
+  {
+    version: 4,
+    name: '004_program_duration_days',
+    apply: applyMigration004,
+  },
+];
+
+export const DATABASE_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;
+
+/**
+ * Возвращает версии миграций, которые нужно применить к базе с `currentVersion`.
+ * Нужна и рантайму, и тестам — чтобы следующая версия не перепрыгивалась.
+ */
+export function selectPendingMigrationVersions(
+  migrations: readonly { version: number }[],
+  currentVersion: number,
+  targetVersion: number,
+): number[] {
+  if (currentVersion < 0) {
+    throw new Error('Версия базы не может быть отрицательной.');
+  }
+
+  return migrations
+    .filter(
+      (migration) =>
+        migration.version > currentVersion && migration.version <= targetVersion,
+    )
+    .map((migration) => migration.version);
+}
+
+export function listPendingMigrationVersions(
+  currentVersion: number,
+  targetVersion: number = DATABASE_VERSION,
+): number[] {
+  return selectPendingMigrationVersions(MIGRATIONS, currentVersion, targetVersion);
+}
+
+export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
+  await db.execAsync('PRAGMA foreign_keys = ON');
+
+  const result = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+  let currentVersion = result?.user_version ?? 0;
+
+  if (currentVersion > DATABASE_VERSION) {
+    throw new Error(
+      `База данных новее приложения (версия ${currentVersion} > ${DATABASE_VERSION}). Обновите приложение.`,
+    );
+  }
+
+  for (const migration of MIGRATIONS) {
+    if (currentVersion >= migration.version) {
+      continue;
+    }
+
+    await migration.apply(db);
+    currentVersion = migration.version;
+    await db.execAsync(`PRAGMA user_version = ${currentVersion}`);
+  }
+
+  await db.execAsync('PRAGMA foreign_keys = ON');
+  await seedStage3ReferenceData(db);
+}

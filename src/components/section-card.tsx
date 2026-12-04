@@ -2,27 +2,45 @@ import { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Card, Chip, Text } from 'react-native-paper';
 
-import { palette } from '@/theme/palette';
+import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 
 type SectionCardProps = {
   title: string;
   children: ReactNode;
   accentColor?: string;
+  /** Показывать чип «Демо». Для реальных блоков оставлять false. */
+  showDemoBadge?: boolean;
 };
 
-export function SectionCard({ title, children, accentColor }: SectionCardProps) {
+export function SectionCard({
+  title,
+  children,
+  accentColor,
+  showDemoBadge = false,
+}: SectionCardProps) {
+  const { palette } = useResolvedTheme();
+
   return (
     <Card
       mode="contained"
-      style={[styles.card, accentColor ? { borderLeftColor: accentColor, borderLeftWidth: 4 } : null]}>
+      style={[
+        { backgroundColor: palette.card },
+        accentColor ? { borderLeftColor: accentColor, borderLeftWidth: 3 } : null,
+      ]}>
       <Card.Content style={styles.content}>
         <View style={styles.header}>
-          <Text variant="titleMedium" style={styles.title}>
+          <Text variant="titleSmall" style={{ color: palette.text, flex: 1 }}>
             {title}
           </Text>
-          <Chip compact accessibilityLabel="Демонстрационные данные" style={styles.chip} textStyle={styles.chipText}>
-            Демо
-          </Chip>
+          {showDemoBadge ? (
+            <Chip
+              compact
+              accessibilityLabel="Демонстрационные данные"
+              style={styles.chip}
+              textStyle={{ color: palette.warning, fontSize: 11 }}>
+              Демо
+            </Chip>
+          ) : null}
         </View>
         {children}
       </Card.Content>
@@ -31,11 +49,10 @@ export function SectionCard({ title, children, accentColor }: SectionCardProps) 
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: palette.card,
-  },
   content: {
-    gap: 12,
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   header: {
     alignItems: 'center',
@@ -43,14 +60,8 @@ const styles = StyleSheet.create({
     gap: 8,
     justifyContent: 'space-between',
   },
-  title: {
-    color: palette.text,
-    flex: 1,
-  },
   chip: {
     backgroundColor: '#3B2F14',
-  },
-  chipText: {
-    color: palette.warning,
+    height: 28,
   },
 });

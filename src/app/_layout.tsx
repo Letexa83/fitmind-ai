@@ -1,32 +1,35 @@
 import { ThemeProvider } from '@react-navigation/native';
 import { Stack } from 'expo-router';
+import { SQLiteProvider } from 'expo-sqlite';
 import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { PaperProvider } from 'react-native-paper';
 
-import { navigationTheme } from '@/theme/navigation-theme';
-import { palette } from '@/theme/palette';
-import { paperTheme } from '@/theme/paper-theme';
+import { AppBootstrap } from '@/components/app-bootstrap';
+import { migrateDatabase } from '@/database/migrate';
+import { useResolvedTheme } from '@/hooks/use-resolved-theme';
+import { createNavigationTheme } from '@/theme/create-navigation-theme';
+import { createPaperTheme } from '@/theme/create-paper-theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {
   // Повторный вызов во время быстрой перезагрузки можно пропустить.
 });
 
-void SystemUI.setBackgroundColorAsync(palette.background);
+function RootNavigator() {
+  const { isDark, palette } = useResolvedTheme();
+  const paperTheme = createPaperTheme(palette, isDark);
+  const navigationTheme = createNavigationTheme(palette, isDark);
 
-export default function RootLayout() {
   useEffect(() => {
-    SplashScreen.hideAsync().catch(() => {
-      // Экран загрузки уже скрыт.
-    });
-  }, []);
+    void SystemUI.setBackgroundColorAsync(palette.background);
+  }, [palette.background]);
 
   return (
     <PaperProvider theme={paperTheme}>
       <ThemeProvider value={navigationTheme}>
-        <StatusBar style="light" />
+        <StatusBar style={isDark ? 'light' : 'dark'} />
         <Stack
           screenOptions={{
             contentStyle: { backgroundColor: palette.background },
@@ -35,10 +38,30 @@ export default function RootLayout() {
             headerTintColor: palette.text,
             headerTitleStyle: { color: palette.text },
           }}>
+          <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen name="onboarding" options={{ headerShown: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="settings" options={{ title: 'Настройки' }} />
+          <Stack.Screen name="profile-edit" options={{ title: 'Профиль' }} />
+          <Stack.Screen name="exercises/new" options={{ title: 'Новое упражнение' }} />
+          <Stack.Screen name="exercises/[id]/index" options={{ title: 'Упражнение' }} />
+          <Stack.Screen name="exercises/[id]/edit" options={{ title: 'Изменение упражнения' }} />
+          <Stack.Screen name="equipment/new" options={{ title: 'Новый тренажёр' }} />
+          <Stack.Screen name="equipment/[id]" options={{ title: 'Тренажёр' }} />
+          <Stack.Screen name="programs/[id]" options={{ title: 'Программа' }} />
+          <Stack.Screen name="schedule/[id]" options={{ title: 'Тренировка' }} />
         </Stack>
       </ThemeProvider>
     </PaperProvider>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <SQLiteProvider databaseName="fitmind.db" onInit={migrateDatabase}>
+      <AppBootstrap>
+        <RootNavigator />
+      </AppBootstrap>
+    </SQLiteProvider>
   );
 }

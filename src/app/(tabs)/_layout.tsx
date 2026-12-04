@@ -1,26 +1,42 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { Tabs } from 'expo-router';
+import { Redirect, Tabs } from 'expo-router';
 import { type ComponentProps } from 'react';
-import { type ColorValue } from 'react-native';
+import { Text, type ColorValue } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { palette } from '@/theme/palette';
+import { useResolvedTheme } from '@/hooks/use-resolved-theme';
+import { useAppStore } from '@/stores/app-store';
 
 type TabIconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
+
+const TAB_BAR_CONTENT_HEIGHT = 52;
 
 function TabIcon({
   color,
   name,
   size,
+  fallbackColor,
 }: {
   color: ColorValue;
   name: TabIconName;
   size: number;
+  fallbackColor: string;
 }) {
-  const iconColor = typeof color === 'string' ? color : palette.textMuted;
+  const iconColor = typeof color === 'string' ? color : fallbackColor;
   return <MaterialCommunityIcons color={iconColor} name={name} size={size} />;
 }
 
 export default function TabsLayout() {
+  const isReady = useAppStore((state) => state.isReady);
+  const hasProfile = useAppStore((state) => state.hasProfile);
+  const { palette } = useResolvedTheme();
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, 8);
+
+  if (isReady && !hasProfile) {
+    return <Redirect href="/onboarding" />;
+  }
+
   return (
     <Tabs
       screenOptions={{
@@ -31,15 +47,16 @@ export default function TabsLayout() {
         tabBarStyle: {
           backgroundColor: palette.background,
           borderTopColor: palette.border,
-          minHeight: 64,
+          height: TAB_BAR_CONTENT_HEIGHT + bottomInset,
+          paddingBottom: bottomInset,
+          paddingTop: 4,
         },
         tabBarItemStyle: {
-          minHeight: 56,
-          paddingVertical: 4,
+          paddingVertical: 0,
         },
         tabBarLabelStyle: {
           fontSize: 11,
-          marginTop: 2,
+          marginBottom: 2,
         },
       }}>
       <Tabs.Screen
@@ -47,39 +64,72 @@ export default function TabsLayout() {
         options={{
           title: 'Сегодня',
           tabBarIcon: ({ color, size }) => (
-            <TabIcon color={color} name="calendar-today" size={size} />
+            <TabIcon
+              color={color}
+              fallbackColor={palette.textMuted}
+              name="calendar-today"
+              size={size}
+            />
           ),
         }}
       />
       <Tabs.Screen
         name="program"
         options={{
-          title: 'Программа',
+          title: 'План',
           tabBarIcon: ({ color, size }) => (
-            <TabIcon color={color} name="clipboard-text-outline" size={size} />
+            <TabIcon
+              color={color}
+              fallbackColor={palette.textMuted}
+              name="clipboard-text-outline"
+              size={size}
+            />
           ),
         }}
       />
       <Tabs.Screen
         name="exercises"
         options={{
-          title: 'Упражнения',
-          tabBarIcon: ({ color, size }) => <TabIcon color={color} name="dumbbell" size={size} />,
+          title: 'База',
+          tabBarIcon: ({ color, size }) => (
+            <TabIcon color={color} fallbackColor={palette.textMuted} name="dumbbell" size={size} />
+          ),
         }}
       />
       <Tabs.Screen
         name="progress"
         options={{
           title: 'Прогресс',
-          tabBarIcon: ({ color, size }) => <TabIcon color={color} name="chart-line" size={size} />,
+          tabBarIcon: ({ color, size }) => (
+            <TabIcon
+              color={color}
+              fallbackColor={palette.textMuted}
+              name="chart-line"
+              size={size}
+            />
+          ),
         }}
       />
       <Tabs.Screen
         name="coach"
         options={{
           title: 'ИИ-тренер',
+          tabBarLabel: ({ color }) => (
+            <Text
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              numberOfLines={1}
+              style={{ color, fontSize: 11, textAlign: 'center' }}>
+              ИИ-тренер
+            </Text>
+          ),
           tabBarIcon: ({ color, size }) => (
-            <TabIcon color={color} name="robot-outline" size={size} />
+            <TabIcon
+              color={color}
+              fallbackColor={palette.textMuted}
+              name="robot-outline"
+              size={size}
+            />
           ),
         }}
       />
