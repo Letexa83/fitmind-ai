@@ -122,16 +122,24 @@ export function CardioSwimmingPanel(props: CardioSwimmingPanelProps) {
 
   const planLabel = useMemo(() => {
     const parsed = planLoadParamsSchema.safeParse(JSON.parse(planParamsJson));
-    if (!parsed.success || parsed.data.kind !== 'swimming') {
-      return 'План не задан';
+    if (!parsed.success || parsed.data.kind !== 'swimming' || parsed.data.freeForm === true) {
+      return null;
+    }
+    if (parsed.data.distanceMeters == null && parsed.data.durationSeconds == null) {
+      return null;
     }
     const strokeLabel = SWIM_STROKE_LABEL[parsed.data.stroke];
-    return `${parsed.data.distanceMeters} м · ${strokeLabel}`;
+    const distance =
+      parsed.data.distanceMeters != null ? `${parsed.data.distanceMeters} м` : null;
+    return [distance, strokeLabel].filter(Boolean).join(' · ');
   }, [planParamsJson]);
 
   const planDistance = useMemo(() => {
     const parsed = planLoadParamsSchema.safeParse(JSON.parse(planParamsJson));
-    return parsed.success && parsed.data.kind === 'swimming' ? parsed.data.distanceMeters : null;
+    if (!parsed.success || parsed.data.kind !== 'swimming' || parsed.data.freeForm === true) {
+      return null;
+    }
+    return parsed.data.distanceMeters;
   }, [planParamsJson]);
 
   // Панель пересоздаётся ключом cardio.updatedAt с родителя.
@@ -149,9 +157,13 @@ export function CardioSwimmingPanel(props: CardioSwimmingPanelProps) {
     setCustomPool(pool !== 25 && pool !== 50);
     setCustomPoolText(String(pool));
     const plan = planLoadParamsSchema.safeParse(JSON.parse(planParamsJson));
-    const planSwim = plan.success && plan.data.kind === 'swimming' ? plan.data : null;
+    const planSwim =
+      plan.success && plan.data.kind === 'swimming' && plan.data.freeForm !== true
+        ? plan.data
+        : null;
     const exactPlanLengths =
       planSwim &&
+      planSwim.distanceMeters != null &&
       planSwim.poolLengthMeters > 0 &&
       planSwim.distanceMeters % planSwim.poolLengthMeters === 0
         ? planSwim.distanceMeters / planSwim.poolLengthMeters
@@ -374,14 +386,20 @@ export function CardioSwimmingPanel(props: CardioSwimmingPanelProps) {
 
   return (
     <View style={styles.wrap}>
-      <View style={[styles.planBox, { backgroundColor: palette.background, borderColor: palette.border }]}>
-        <Text variant="labelMedium" style={{ color: palette.textMuted }}>
-          По плану
-        </Text>
-        <Text variant="titleSmall" style={{ color: palette.text }}>
-          {planLabel}
-        </Text>
-      </View>
+      {planLabel ? (
+        <View
+          style={[
+            styles.planBox,
+            { backgroundColor: palette.background, borderColor: palette.border },
+          ]}>
+          <Text variant="labelMedium" style={{ color: palette.textMuted }}>
+            По плану
+          </Text>
+          <Text variant="titleSmall" style={{ color: palette.text }}>
+            {planLabel}
+          </Text>
+        </View>
+      ) : null}
 
       {(() => {
         const parsed = swimmingActualParamsSchema.safeParse(

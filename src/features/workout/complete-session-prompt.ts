@@ -1,10 +1,12 @@
 import { Alert } from 'react-native';
+import { router } from 'expo-router';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { completeWorkoutSession } from '@/features/workout/complete-session';
 import { discardWorkoutSession } from '@/features/workout/discard-session';
 import { buildSessionCompletionSummary } from '@/features/workout/session-completion-summary';
 import { errorMessage } from '@/utils/error-message';
+import { appHref } from '@/utils/route-params';
 
 function completionAlertMessage(summary: {
   confirmedResults: number;
@@ -122,6 +124,7 @@ export async function promptCompleteWorkoutSession(
             try {
               await completeWorkoutSession(db, { sessionId: input.sessionId });
               await input.onAfterComplete();
+              router.replace(appHref(`/workout/summary/${input.sessionId}`));
             } catch (error) {
               Alert.alert('Ошибка', errorMessage(error));
             }
@@ -140,6 +143,7 @@ export async function promptCompleteWorkoutSession(
                 forcePartial: true,
               });
               await input.onAfterComplete();
+              router.replace(appHref(`/workout/summary/${input.sessionId}`));
             } catch (error) {
               Alert.alert('Ошибка', errorMessage(error));
             }

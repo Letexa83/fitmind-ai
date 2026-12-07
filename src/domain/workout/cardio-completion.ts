@@ -82,9 +82,19 @@ export function normalizeCardioPlanGoals(planParamsJson: string): CardioPlanGoal
   }
   const plan = parsed.data;
   const freeForm = plan.freeForm === true;
+  // freeForm: справочные/плейсхолдер цели не считаются планом (в т.ч. старые записи с 500 м).
+  if (freeForm) {
+    return {
+      distanceMeters: null,
+      durationSeconds: null,
+      freeForm: true,
+      kind: plan.kind,
+    };
+  }
   if (plan.kind === 'swimming') {
     return {
-      distanceMeters: plan.distanceMeters > 0 ? plan.distanceMeters : null,
+      distanceMeters:
+        plan.distanceMeters != null && plan.distanceMeters > 0 ? plan.distanceMeters : null,
       durationSeconds:
         plan.durationSeconds != null && plan.durationSeconds > 0 ? plan.durationSeconds : null,
       freeForm,
@@ -189,21 +199,16 @@ export function resolveCardioItemCompletionStatus(input: {
   const actualDistance = normalizeActualDistanceMeters(input.actual);
   const actualDuration = normalizeActualDurationSeconds(input.actual);
   const hasFact = actualDistance != null || actualDuration != null;
+  // ADDED и freeForm: нет обязательного плана; справочник не критерий PARTIAL.
   const isFreeBlock = input.addSource === 'ADDED' || goals.freeForm;
-  const hasDistanceGoal = goals.distanceMeters != null && goals.distanceMeters > 0;
-  const hasDurationGoal = goals.durationSeconds != null && goals.durationSeconds > 0;
-
-  // Свободное без положительной цели — COMPLETED при факте (не PARTIAL из‑за «нет цели»).
-  if (isFreeBlock && !hasDistanceGoal && !hasDurationGoal) {
+  if (isFreeBlock) {
     return hasFact ? 'COMPLETED' : 'PARTIAL';
   }
 
+  const hasDistanceGoal = goals.distanceMeters != null && goals.distanceMeters > 0;
+  const hasDurationGoal = goals.durationSeconds != null && goals.durationSeconds > 0;
+
   if (!goals.kind || input.actual.kind !== goals.kind) {
-    // Свободный блок с плейсхолдер-планом того же kind всё же сравниваем ниже,
-    // если kind совпал; иначе без сопоставимого плана — факт = COMPLETED для free.
-    if (isFreeBlock) {
-      return hasFact ? 'COMPLETED' : 'PARTIAL';
-    }
     return 'PARTIAL';
   }
 

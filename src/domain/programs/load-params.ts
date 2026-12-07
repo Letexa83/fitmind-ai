@@ -33,17 +33,32 @@ export const strengthPlanParamsSchema = z
     }
   });
 
-export const swimmingPlanParamsSchema = z.object({
-  kind: z.literal('swimming'),
-  distanceMeters: z.number().int().min(1).max(20000),
-  durationSeconds: z.number().int().min(1).max(86400).nullable(),
-  poolLengthMeters: z.number().int().min(1).max(100),
-  stroke: z.enum(SWIM_STROKES),
-  targetIntensity: z.number().int().min(1).max(10).nullable(),
-  notes: optionalNote,
-  /** Свободное упражнение без жёсткой цели в сессии. */
-  freeForm: z.boolean().optional(),
-});
+export const swimmingPlanParamsSchema = z
+  .object({
+    kind: z.literal('swimming'),
+    /** null — нет цели (FREE/ADDED freeForm); у плановых шаблонов обычно задана. */
+    distanceMeters: z.number().int().min(1).max(20000).nullable(),
+    durationSeconds: z.number().int().min(1).max(86400).nullable(),
+    poolLengthMeters: z.number().int().min(1).max(100),
+    stroke: z.enum(SWIM_STROKES),
+    targetIntensity: z.number().int().min(1).max(10).nullable(),
+    notes: optionalNote,
+    /** Свободное упражнение без жёсткой цели в сессии. */
+    freeForm: z.boolean().optional(),
+  })
+  .superRefine((value, context) => {
+    if (
+      value.freeForm !== true &&
+      value.distanceMeters == null &&
+      value.durationSeconds == null
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Укажите плановую дистанцию или продолжительность.',
+        path: ['distanceMeters'],
+      });
+    }
+  });
 
 export const bikePlanParamsSchema = z
   .object({
@@ -56,7 +71,11 @@ export const bikePlanParamsSchema = z
     freeForm: z.boolean().optional(),
   })
   .superRefine((value, context) => {
-    if (value.distanceMeters == null && value.durationSeconds == null) {
+    if (
+      value.freeForm !== true &&
+      value.distanceMeters == null &&
+      value.durationSeconds == null
+    ) {
       context.addIssue({
         code: 'custom',
         message: 'Укажите плановую дистанцию или продолжительность.',
@@ -78,7 +97,11 @@ export const treadmillPlanParamsSchema = z
     freeForm: z.boolean().optional(),
   })
   .superRefine((value, context) => {
-    if (value.distanceMeters == null && value.durationSeconds == null) {
+    if (
+      value.freeForm !== true &&
+      value.distanceMeters == null &&
+      value.durationSeconds == null
+    ) {
       context.addIssue({
         code: 'custom',
         message: 'Укажите плановую дистанцию или продолжительность.',

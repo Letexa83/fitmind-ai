@@ -29,11 +29,12 @@ export async function buildSessionCompletionSummary(
 
   const planned = items.filter((item) => item.addSource === 'FROM_PLAN');
   const unfinishedPlanned = planned.filter((item) => item.status !== 'COMPLETED').length;
-  // Свободная без плана: при наличии факта завершение всегда COMPLETED, не PARTIAL.
+  // FREE / MANUAL без исходного плана: справочные цели не делают PARTIAL.
+  const noPlanSource = session.source === 'FREE' || session.source === 'MANUAL';
   const canCompleteFully =
-    confirmedResults > 0 && (session.source === 'FREE' || unfinishedPlanned === 0);
+    confirmedResults > 0 && (noPlanSource || unfinishedPlanned === 0);
   const canCompletePartially =
-    confirmedResults > 0 && session.source !== 'FREE' && unfinishedPlanned > 0;
+    confirmedResults > 0 && !noPlanSource && unfinishedPlanned > 0;
 
   const metrics = await loadSessionCardMetrics(db, session);
 

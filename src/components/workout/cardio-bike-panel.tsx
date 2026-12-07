@@ -46,7 +46,7 @@ function parseDraft(cardio: CardioSession, planParamsJson: string): BikeActualPa
     return draft;
   }
   const plan = planLoadParamsSchema.safeParse(JSON.parse(planParamsJson));
-  if (!plan.success || plan.data.kind !== 'bike') {
+  if (!plan.success || plan.data.kind !== 'bike' || plan.data.freeForm === true) {
     return draft;
   }
   return {
@@ -121,8 +121,8 @@ export function CardioBikePanel(props: CardioBikePanelProps) {
 
   const planLabel = useMemo(() => {
     const parsed = planLoadParamsSchema.safeParse(JSON.parse(planParamsJson));
-    if (!parsed.success || parsed.data.kind !== 'bike') {
-      return 'План не задан';
+    if (!parsed.success || parsed.data.kind !== 'bike' || parsed.data.freeForm === true) {
+      return null;
     }
     const parts: string[] = [];
     if (parsed.data.distanceMeters != null) {
@@ -134,7 +134,7 @@ export function CardioBikePanel(props: CardioBikePanelProps) {
     if (parsed.data.resistanceLevel != null) {
       parts.push(`Уровень ${parsed.data.resistanceLevel}`);
     }
-    return parts.length > 0 ? `По плану: ${parts.join(' · ')}` : 'План не задан';
+    return parts.length > 0 ? `По плану: ${parts.join(' · ')}` : null;
   }, [planParamsJson]);
 
   const distanceMeters = parseKmToMeters(distanceKmText);
@@ -182,14 +182,20 @@ export function CardioBikePanel(props: CardioBikePanelProps) {
 
   return (
     <View style={styles.wrap}>
-      <View style={[styles.planBox, { backgroundColor: palette.background, borderColor: palette.border }]}>
-        <Text variant="labelMedium" style={{ color: palette.textMuted }}>
-          По плану
-        </Text>
-        <Text variant="titleSmall" style={{ color: palette.text }}>
-          {planLabel.replace(/^По плану:\s*/, '')}
-        </Text>
-      </View>
+      {planLabel ? (
+        <View
+          style={[
+            styles.planBox,
+            { backgroundColor: palette.background, borderColor: palette.border },
+          ]}>
+          <Text variant="labelMedium" style={{ color: palette.textMuted }}>
+            По плану
+          </Text>
+          <Text variant="titleSmall" style={{ color: palette.text }}>
+            {planLabel.replace(/^По плану:\s*/, '')}
+          </Text>
+        </View>
+      ) : null}
 
       {bikeActualParamsSchema.safeParse(JSON.parse(cardio.actualParamsJson)).success ? (
         <CardioProgressRow

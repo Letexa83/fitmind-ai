@@ -101,7 +101,10 @@ export function resolveCompletionStatus(input: {
     throw new Error('Нельзя завершить тренировку без фактических результатов.');
   }
 
-  if (input.source === 'FREE' && input.plannedItemCount === 0) {
+  if (
+    (input.source === 'FREE' || input.source === 'MANUAL') &&
+    input.plannedItemCount === 0
+  ) {
     return 'COMPLETED';
   }
 

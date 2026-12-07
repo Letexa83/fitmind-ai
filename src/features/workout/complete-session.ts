@@ -1,6 +1,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { getProgram, updateProgram } from '@/database/repositories/programs-repository';
 import { cancelActiveRestTimerForSession } from '@/database/repositories/rest-timers-repository';
+import { listScheduleEvents } from '@/database/repositories/schedule-events-repository';
 import { listWorkoutItemsBySession } from '@/database/repositories/workout-items-repository';
 import {
   countConfirmedResults,
@@ -31,6 +33,8 @@ export type CompleteSessionInput = {
   earlyEndReason?: string | null;
   comments?: string | null;
   overallDifficulty?: number | null;
+  /** Если задана и session.durationSeconds null — сохранить известную продолжительность (MANUAL). */
+  durationSeconds?: number | null;
   now?: string;
 };
 
@@ -66,6 +70,14 @@ function mapSessionEventType(status: TerminalFactStatus): WorkoutSessionEventTyp
   return status;
 }
 
+function shouldAdvanceFloating(status: TerminalFactStatus): boolean {
+  return status === 'COMPLETED' || status === 'PARTIALLY_COMPLETED';
+}
+
+/**
+ * Завершение с фактом. Продвижение floating — только здесь (не на экране итогов).
+ * Идемпотентно по `sequence_advanced` и событию SEQUENCE_ADVANCED слота.
+ */
 export async function completeWorkoutSession(
   db: SQLiteDatabase,
   input: CompleteSessionInput,
@@ -115,17 +127,63 @@ export async function completeWorkoutSession(
 
   assertWorkoutSessionTransition(current.status, nextStatus);
 
-  const durationSeconds = computeActiveDurationSeconds({
-    startedAt: current.startedAt,
-    endedAt: now,
-    pauseDurationSeconds: current.pauseDurationSeconds,
-  });
+  // MANUAL: не выводить продолжительность из времени заполнения формы.
+  const durationSeconds =
+    input.durationSeconds != null
+      ? input.durationSeconds
+      : current.source === 'MANUAL'
+        ? current.durationSeconds
+        : computeActiveDurationSeconds({
+            startedAt: current.startedAt,
+            endedAt: now,
+            pauseDurationSeconds: current.pauseDurationSeconds,
+          });
 
   let updated = current;
   await db.withTransactionAsync(async () => {
     const fresh = await getWorkoutSession(db, current.id);
     if (!fresh || fresh.status !== current.status) {
       throw new Error('Статус тренировки изменился. Обновите экран.');
+    }
+
+    let sequenceAdvanced = fresh.sequenceAdvanced;
+
+    if (
+      shouldAdvanceFloating(nextStatus) &&
+      !sequenceAdvanced &&
+      fresh.source === 'SCHEDULED' &&
+      fresh.programId
+    ) {
+      const program = await getProgram(db, fresh.programId);
+      if (program?.scheduleMode === 'floating') {
+        let alreadyAdvancedOnSchedule = false;
+        if (fresh.scheduledWorkoutId) {
+          const events = await listScheduleEvents(db, fresh.scheduledWorkoutId);
+          alreadyAdvancedOnSchedule = events.some((event) => event.eventType === 'SEQUENCE_ADVANCED');
+        }
+        if (!alreadyAdvancedOnSchedule) {
+          if (program.sequencePosition >= 10000) {
+            throw new Error('Очередь плавающего графика уже в конце.');
+          }
+          const nextPosition = program.sequencePosition + 1;
+          await updateProgram(db, {
+            ...program,
+            sequencePosition: nextPosition,
+            updatedAt: now,
+          });
+          if (fresh.scheduledWorkoutId) {
+            await appendScheduleEvent(db, {
+              scheduledWorkoutId: fresh.scheduledWorkoutId,
+              eventType: 'SEQUENCE_ADVANCED',
+              source: 'system',
+              now,
+              fromSequenceIndex: program.sequencePosition,
+              toSequenceIndex: nextPosition,
+            });
+          }
+        }
+        sequenceAdvanced = true;
+      }
     }
 
     updated = await updateWorkoutSession(db, {
@@ -136,6 +194,7 @@ export async function completeWorkoutSession(
       earlyEndReason: input.earlyEndReason ?? null,
       comments: input.comments ?? fresh.comments,
       overallDifficulty: input.overallDifficulty ?? fresh.overallDifficulty,
+      sequenceAdvanced,
       updatedAt: now,
     });
 
@@ -168,11 +227,48 @@ export async function completeWorkoutSession(
       workoutSessionId: current.id,
       eventType: mapSessionEventType(nextStatus),
       occurredAt: now,
-      payloadJson: JSON.stringify({ confirmedResults: confirmed }),
+      payloadJson: JSON.stringify({
+        confirmedResults: confirmed,
+        sequenceAdvanced,
+      }),
       comment: input.earlyEndReason ?? null,
       createdAt: now,
     });
   });
 
   return updated;
+}
+
+/** Необязательные оценки после завершения (итоги / позже из истории). */
+export async function saveCompletedSessionFeedback(
+  db: SQLiteDatabase,
+  input: {
+    sessionId: string;
+    comments?: string | null;
+    overallDifficulty?: number | null;
+    now?: string;
+  },
+): Promise<WorkoutSession> {
+  const now = input.now ?? nowIsoUtc();
+  const current = await getWorkoutSession(db, input.sessionId);
+  if (!current) {
+    throw new Error('Тренировка не найдена.');
+  }
+  if (
+    current.status !== 'COMPLETED' &&
+    current.status !== 'PARTIALLY_COMPLETED' &&
+    current.status !== 'ABANDONED'
+  ) {
+    throw new Error('Оценку можно сохранить только для завершённой тренировки.');
+  }
+
+  return updateWorkoutSession(db, {
+    ...current,
+    comments: input.comments !== undefined ? input.comments : current.comments,
+    overallDifficulty:
+      input.overallDifficulty !== undefined
+        ? input.overallDifficulty
+        : current.overallDifficulty,
+    updatedAt: now,
+  });
 }

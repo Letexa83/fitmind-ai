@@ -3,6 +3,7 @@ import { Alert, AppState, Pressable, ScrollView, StyleSheet, View } from 'react-
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { Button, IconButton, Text } from 'react-native-paper';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActivityMetric } from '@/components/activity-metric';
@@ -23,6 +24,15 @@ import {
   partitionTodayWorkoutEntries,
   type TodayWorkoutEntry,
 } from '@/features/today/today-workout-entries';
+import { WeekActivityCard } from '@/components/today/week-activity-card';
+import {
+  buildWeekActivitySummary,
+  type WeekActivitySummary,
+} from '@/features/today/week-activity-summary';
+import {
+  buildWeekScheduleWarnings,
+  type WeekScheduleWarning,
+} from '@/features/today/week-schedule-warnings';
 import { runScheduleMaintenance } from '@/features/schedule/maintain-schedule';
 import { weekdayOfLocalDate, weekdayShortLabel } from '@/features/schedule/local-dates';
 import {
@@ -72,6 +82,8 @@ export default function TodayScreen() {
   const [conflictCount, setConflictCount] = useState(0);
   const [openSession, setOpenSession] = useState<WorkoutSession | null>(null);
   const [todayEntries, setTodayEntries] = useState<TodayWorkoutEntry[]>([]);
+  const [weekActivity, setWeekActivity] = useState<WeekActivitySummary | null>(null);
+  const [weekWarnings, setWeekWarnings] = useState<WeekScheduleWarning[]>([]);
   const [startBusy, setStartBusy] = useState(false);
   const [completedExpanded, setCompletedExpanded] = useState(false);
 
@@ -84,12 +96,19 @@ export default function TodayScreen() {
       warning = errorMessage(error);
     }
     try {
-      const [data, weight, floatingQueue, open] = await Promise.all([
-        loadTodayDashboard(db, { today, weekStartsOn }),
-        getLatestWeightKg(db),
-        peekFloatingQueue(db),
-        findOpenWorkoutSession(db),
-      ]);
+      const [data, weight, floatingQueue, open, activity, scheduleWarnings] =
+        await Promise.all([
+          loadTodayDashboard(db, { today, weekStartsOn }),
+          getLatestWeightKg(db),
+          peekFloatingQueue(db),
+          findOpenWorkoutSession(db),
+          buildWeekActivitySummary(db, {
+            today,
+            weekStartsOn,
+            personalGoal: profile?.workoutsPerWeek ?? null,
+          }),
+          buildWeekScheduleWarnings(db, { today }),
+        ]);
       const entries = await buildTodayWorkoutEntries(db, {
         today,
         todayViews: data.todayWorkouts,
@@ -99,11 +118,13 @@ export default function TodayScreen() {
       setQueue(floatingQueue);
       setOpenSession(open);
       setTodayEntries(entries);
+      setWeekActivity(activity);
+      setWeekWarnings(scheduleWarnings);
       setMessage(warning);
     } catch (error) {
       setMessage(errorMessage(error));
     }
-  }, [db, weekStartsOn]);
+  }, [db, profile, weekStartsOn]);
 
   const goToSession = useCallback((sessionId: string) => {
     router.push(appHref(`/workout/${sessionId}`));
@@ -322,19 +343,15 @@ export default function TodayScreen() {
     [todayEntries],
   );
 
-  const weekDoneCount = useMemo(() => {
-    if (!dashboard) {
-      return 0;
-    }
-    return dashboard.weekWorkouts.filter(
-      (view) =>
-        view.workout.status === 'COMPLETED' ||
-        view.workout.status === 'PARTIALLY_COMPLETED',
-    ).length;
-  }, [dashboard]);
-
   const realWeightKg = latestWeightKg ?? profile?.currentWeightKg ?? null;
   const realWeightLabel = realWeightKg !== null ? formatWeightKg(realWeightKg) : null;
+
+  const visibleWeekWarnings = useMemo(() => {
+    // Текущую «пустую» неделю уже показывает WeekActivityCard — не дублируем.
+    return weekWarnings.filter(
+      (item) => item.kind !== 'current_empty' && item.kind !== 'current_all_cancelled',
+    );
+  }, [weekWarnings]);
 
   const cardHandlers = {
     onStartScheduled: (scheduledWorkoutId: string) => {
@@ -391,21 +408,64 @@ export default function TodayScreen() {
           </Text>
         ) : null}
 
-        {(realWeightLabel || dashboard) && (
+        {realWeightLabel ? (
           <View style={[styles.statsRow, { borderColor: palette.border }]}>
-            {realWeightLabel ? (
-              <ActivityMetric label="Вес" value={`${realWeightLabel} кг`} />
-            ) : null}
-            {dashboard ? (
-              <ActivityMetric label="За неделю" value={String(weekDoneCount)} />
-            ) : null}
+            <ActivityMetric label="Вес" value={`${realWeightLabel} кг`} />
           </View>
-        )}
+        ) : null}
+
+        {weekActivity ? (
+          <WeekActivityCard
+            summary={weekActivity}
+            onGoToPlanning={() => {
+              if (dashboard?.activeProgram?.scheduleMode === 'floating') {
+                openCalendar({ selectedDate: dashboard.today });
+                return;
+              }
+              router.push('/program');
+            }}
+          />
+        ) : null}
+
+        {visibleWeekWarnings.map((item) => (
+          <Pressable
+            key={`${item.kind}:${item.weekStart}`}
+            onPress={() => {
+              if (item.actionTarget === 'program') {
+                router.push('/program');
+                return;
+              }
+              openCalendar({ selectedDate: item.weekStart });
+            }}
+            style={[
+              styles.warningCard,
+              { backgroundColor: palette.card, borderColor: palette.warning },
+            ]}>
+            <MaterialCommunityIcons
+              name="calendar-alert"
+              size={22}
+              color={palette.warning}
+            />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text variant="titleSmall" style={{ color: palette.text }}>
+                {item.title}
+              </Text>
+              <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+                {item.detail}
+              </Text>
+              <Text variant="labelLarge" style={{ color: palette.primary }}>
+                {item.actionLabel}
+              </Text>
+            </View>
+            <MaterialCommunityIcons name="chevron-right" size={22} color={palette.textMuted} />
+          </Pressable>
+        ))}
 
         {dashboard &&
         !dashboard.activeProgram &&
         dashboard.todayWorkouts.length === 0 &&
-        todayEntries.length === 0 ? (
+        todayEntries.length === 0 &&
+        weekWarnings.every((item) => item.kind !== 'no_active_program') ? (
           <SectionCard title="Нет активной программы">
             <Text variant="bodyMedium" style={{ color: palette.text }}>
               Создайте программу, добавьте типы тренировок и опубликуйте её. Затем сделайте программу
@@ -684,5 +744,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     height: 8,
     width: 8,
+  },
+  warningCard: {
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 10,
+    padding: 12,
   },
 });

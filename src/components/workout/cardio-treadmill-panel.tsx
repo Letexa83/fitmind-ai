@@ -52,7 +52,7 @@ function parseDraft(cardio: CardioSession, planParamsJson: string): TreadmillAct
     return draft;
   }
   const plan = planLoadParamsSchema.safeParse(JSON.parse(planParamsJson));
-  if (!plan.success || plan.data.kind !== 'treadmill') {
+  if (!plan.success || plan.data.kind !== 'treadmill' || plan.data.freeForm === true) {
     return draft;
   }
   return {
@@ -129,8 +129,12 @@ export function CardioTreadmillPanel(props: CardioTreadmillPanelProps) {
 
   const planLabel = useMemo(() => {
     const parsed = planLoadParamsSchema.safeParse(JSON.parse(planParamsJson));
-    if (!parsed.success || parsed.data.kind !== 'treadmill') {
-      return 'План не задан';
+    if (
+      !parsed.success ||
+      parsed.data.kind !== 'treadmill' ||
+      parsed.data.freeForm === true
+    ) {
+      return null;
     }
     const parts: string[] = [];
     if (parsed.data.distanceMeters != null) {
@@ -139,8 +143,11 @@ export function CardioTreadmillPanel(props: CardioTreadmillPanelProps) {
     if (parsed.data.durationSeconds != null) {
       parts.push(`${Math.round(parsed.data.durationSeconds / 60)} мин`);
     }
+    if (parts.length === 0) {
+      return null;
+    }
     parts.push(TREADMILL_MODE_LABEL[parsed.data.mode]);
-    return parts.join(' · ');
+    return `По плану: ${parts.join(' · ')}`;
   }, [planParamsJson]);
 
   const distanceMeters = parseKmToMeters(distanceKmText);
@@ -212,15 +219,20 @@ export function CardioTreadmillPanel(props: CardioTreadmillPanelProps) {
 
   return (
     <View style={styles.wrap}>
-      <View
-        style={[styles.planBox, { backgroundColor: palette.background, borderColor: palette.border }]}>
-        <Text variant="labelMedium" style={{ color: palette.textMuted }}>
-          По плану
-        </Text>
-        <Text variant="titleSmall" style={{ color: palette.text }}>
-          {planLabel}
-        </Text>
-      </View>
+      {planLabel ? (
+        <View
+          style={[
+            styles.planBox,
+            { backgroundColor: palette.background, borderColor: palette.border },
+          ]}>
+          <Text variant="labelMedium" style={{ color: palette.textMuted }}>
+            По плану
+          </Text>
+          <Text variant="titleSmall" style={{ color: palette.text }}>
+            {planLabel.replace(/^По плану:\s*/, '')}
+          </Text>
+        </View>
+      ) : null}
 
       {treadmillActualParamsSchema.safeParse(JSON.parse(cardio.actualParamsJson)).success ? (
         <CardioProgressRow

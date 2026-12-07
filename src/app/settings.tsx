@@ -273,6 +273,36 @@ export default function SettingsScreen() {
         Настройки удобства проведения. Не являются рекомендациями по нагрузке.
       </Text>
       <Text variant="titleSmall" style={{ color: palette.text }}>
+        Опросы самочувствия
+      </Text>
+      <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+        Субъективные оценки. Не медицинское заключение. Не блокируют старт и завершение.
+      </Text>
+      <List.Item
+        title="Опрос перед тренировкой"
+        titleStyle={{ color: palette.text }}
+        right={() => (
+          <Switch
+            value={settings.readinessSurveyPreEnabled}
+            onValueChange={(value) => {
+              void persistPatch({ readinessSurveyPreEnabled: value });
+            }}
+          />
+        )}
+      />
+      <List.Item
+        title="Опрос после тренировки"
+        titleStyle={{ color: palette.text }}
+        right={() => (
+          <Switch
+            value={settings.readinessSurveyPostEnabled}
+            onValueChange={(value) => {
+              void persistPatch({ readinessSurveyPostEnabled: value });
+            }}
+          />
+        )}
+      />
+      <Text variant="titleSmall" style={{ color: palette.text }}>
         Таймер отдыха
       </Text>
       <List.Item

@@ -509,7 +509,7 @@ describe('завершение кардио: беговая §11', () => {
 });
 
 describe('свободное кардио и прогресс', () => {
-  test('ADDED с плейсхолдером 500 м / 100 м → PARTIAL', () => {
+  test('ADDED / freeForm: справочные 500 м не делают PARTIAL при 400 м', () => {
     expect(
       resolveCardioItemCompletionStatus({
         addSource: 'ADDED',
@@ -523,12 +523,12 @@ describe('свободное кардио и прогресс', () => {
           notes: null,
           freeForm: true,
         }),
-        actual: swimActual({ distanceMeters: 100 }),
+        actual: swimActual({ distanceMeters: 400 }),
       }),
-    ).toBe('PARTIAL');
+    ).toBe('COMPLETED');
   });
 
-  test('ADDED с плейсхолдером 500 м / 19×25 → PARTIAL', () => {
+  test('ADDED с устаревшим плейсхолдером 500 м / 19×25 → COMPLETED', () => {
     expect(
       resolveCardioItemCompletionStatus({
         addSource: 'ADDED',
@@ -545,26 +545,54 @@ describe('свободное кардио и прогресс', () => {
         actual: swimActual({
           distanceInputMode: 'lengths',
           poolLengths: 19,
-          distanceMeters: 500,
+          distanceMeters: 475,
         }),
       }),
-    ).toBe('PARTIAL');
+    ).toBe('COMPLETED');
   });
 
-  test('freeForm без положительной цели → COMPLETED при факте', () => {
-    const plan = JSON.stringify({
-      kind: 'treadmill',
-      distanceMeters: null,
-      durationSeconds: null,
-      mode: 'walking',
-      targetSpeedKmh: null,
-      inclinePercent: null,
-      targetIntensity: null,
-      notes: null,
-      freeForm: true,
-    });
-    // plan without goals won't parse (superRefine). Use swimming with freeForm and
-    // treat via ADDED path with goals cleared — use FROM_PLAN without goals via bike nulls:
+  test('FREE bike 10 км при справочной рекомендации 18 км → COMPLETED', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'ADDED',
+        planParamsJson: JSON.stringify({
+          kind: 'bike',
+          distanceMeters: 18000,
+          durationSeconds: 1800,
+          resistanceLevel: 5,
+          targetIntensity: null,
+          notes: null,
+          freeForm: true,
+        }),
+        actual: bikeActual({ distanceMeters: 10000, durationSeconds: 600 }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('FREE treadmill 15 мин без цели → COMPLETED', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'ADDED',
+        planParamsJson: JSON.stringify({
+          kind: 'treadmill',
+          distanceMeters: null,
+          durationSeconds: null,
+          mode: 'walking',
+          targetSpeedKmh: null,
+          inclinePercent: null,
+          targetIntensity: null,
+          notes: null,
+          freeForm: true,
+        }),
+        actual: treadmillActual({
+          distanceMeters: null,
+          durationSeconds: 15 * 60,
+        }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('freeForm без факта → PARTIAL', () => {
     expect(
       resolveCardioItemCompletionStatus({
         addSource: 'ADDED',
@@ -577,10 +605,9 @@ describe('свободное кардио и прогресс', () => {
           notes: null,
           freeForm: true,
         }),
-        actual: bikeActual({ distanceMeters: 1000, durationSeconds: 600 }),
+        actual: bikeActual({ distanceMeters: null, durationSeconds: null }),
       }),
-    ).toBe('COMPLETED');
-    void plan;
+    ).toBe('PARTIAL');
   });
 
   test('нет фактической дистанции при плане по дистанции → PARTIAL', () => {

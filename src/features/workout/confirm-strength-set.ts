@@ -119,7 +119,12 @@ export async function confirmStrengthSet(
   // Следующий подход пользователь добавляет явно («+ Подход»), без автосоздания.
 
   // Автозапуск только после успешного confirm; не при правке факта (отдельный сервис).
-  if (input.startRestTimer !== false && session.status === 'IN_PROGRESS') {
+  // MANUAL / историческое внесение — без автозапуска таймера отдыха.
+  if (
+    input.startRestTimer !== false &&
+    session.status === 'IN_PROGRESS' &&
+    session.source !== 'MANUAL'
+  ) {
     const sets = await listStrengthSetsByWorkoutItem(db, item.id);
     const working = sets.filter((row) => row.setType === 'WORKING');
     const plannedWorking = (() => {

@@ -4,9 +4,11 @@
 
 ## Сейчас
 
-Приложение — Expo SDK 58, React Native, TypeScript в строгом режиме, Expo Router, React Native Paper, Expo SQLite, Zod и Zustand. Версия продукта: **0.3.3** (этап 3.3 принят; итерация 4.1 в дереве, целевая **0.4.0** после приёмки этапа 4).
+Приложение — Expo SDK 58, React Native, TypeScript в строгом режиме, Expo Router, React Native Paper, Expo SQLite, Zod и Zustand. Версия продукта: **0.3.3** (этапы 3.3 и 4.1–4.4.1 приняты; **4.5** к приёмке; целевая **0.4.0** после 4.6).
 
-Нижние вкладки: Сегодня, План (программы/циклы), Календарь (`PlanCalendarPanel` + фильтры сессии), Прогресс, ИИ-тренер. Справочники — stack-маршруты из Настроек (`directories/*`); вкладка «База» скрыта (`href: null`).
+Нижние вкладки: Сегодня, План (программы/циклы), Календарь (`PlanCalendarPanel` + фильтры сессии), Прогресс (история факта), ИИ-тренер. Справочники — stack-маршруты из Настроек (`directories/*`); вкладка «База» скрыта (`href: null`).
+
+Экраны факта 4.5: `workout/[sessionId]` (active / view / historical-edit), `workout/summary/[sessionId]`, `workout/readiness/[sessionId]`, `workout/manual`. Complete + floating advance — доменный сервис, не UI итогов.
 
 UI-стандарт тренировок: компактная `WorkoutCard` (полоска статуса + иконка/подпись из `theme/workout-status`, действия в `OverflowMenu`). Пользовательский статус через `resolveUserFacingWorkoutStatus` (факт сессии важнее календаря только для отображения). `ScheduledWorkoutCard` / карточки «Сегодня» переиспользуют этот стандарт. Метрики программы: типы тренировок / назначения в неделю / дни цикла.
 
@@ -31,7 +33,9 @@ src/features/planning/           preview/apply циклов (продолжит�
 src/features/profile/            сохранение, сброс, валидация профиля
 src/features/schedule/           период программы, горизонт, пропуски, перенос, плавающий график
 src/features/settings/           очередь записи настроек
-src/features/today/              сборка экрана «Сегодня» (все программы дня)
+src/features/today/              «Сегодня»: план дня, сводка недели, предупреждения расписания
+src/features/progress/           история фактических тренировок
+src/features/workout/            сессии, complete, readiness, historical-edit, MANUAL
 src/stores/                      Zustand: bootstrap и черновик мастера
 src/theme/                       светлая и тёмная палитры
 src/utils/display-date.ts        формат ДД-ММ-ГГГГ без Date.parse строк
@@ -157,7 +161,8 @@ SQLite — единственный источник постоянных дан
 По SPEC.md появятся остальные таблицы и модули:
 
 - фактические тренировки и подходы (4.1–4.3: сессии, сила, кардио, таймер, замены, reopen);
-- фото/иконки (4.4) — реализованы; body_photos и backup позже;
+- фото/иконки (4.4) — реализованы; итоги/история/MANUAL (4.5) и freeForm без фиктивного плана (4.5.1) — приняты; body_photos и backup позже;
+- FREE/ADDED/MANUAL: `domain/workout/free-plan-params.ts` (`freeForm: true`); справочник ≠ plan_params;
 - аналитика и измерения сверх начального веса;
 - `src/services/deepseek/` и backup;
 - расширение набора автотестов.

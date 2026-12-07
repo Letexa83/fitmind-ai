@@ -26,7 +26,11 @@ import { CARDIO_SEGMENT_PRESET_LABEL } from '@/domain/workout/constants';
 import { createId } from '@/utils/id';
 import { nowIsoUtc } from '@/utils/datetime';
 
-async function requireOpenCardioItem(db: SQLiteDatabase, workoutItemId: string) {
+async function requireMutableCardioItem(
+  db: SQLiteDatabase,
+  workoutItemId: string,
+  mode: 'open' | 'historical' = 'open',
+) {
   const item = await getWorkoutItem(db, workoutItemId);
   if (!item) {
     throw new Error('Упражнение сессии не найдено.');
@@ -38,8 +42,18 @@ async function requireOpenCardioItem(db: SQLiteDatabase, workoutItemId: string) 
     throw new Error('Пропущенное или заменённое упражнение нельзя изменять.');
   }
   const session = await getWorkoutSession(db, item.workoutSessionId);
-  if (!session || (session.status !== 'IN_PROGRESS' && session.status !== 'PAUSED')) {
-    throw new Error('Изменять кардио можно только в незавершённой тренировке.');
+  if (!session) {
+    throw new Error('Тренировка не найдена.');
+  }
+  if (mode === 'open') {
+    if (session.status !== 'IN_PROGRESS' && session.status !== 'PAUSED') {
+      throw new Error('Изменять кардио можно только в незавершённой тренировке.');
+    }
+  } else {
+    const { assertHistoricalEditAllowed } = await import(
+      '@/features/workout/historical-edit'
+    );
+    await assertHistoricalEditAllowed(db, session.id);
   }
   const cardio = await ensurePlannedCardioSessionForItem(db, item);
   if (!cardio) {
@@ -86,11 +100,18 @@ export async function confirmCardioSession(
     actual: CardioActualParams;
     totalsSource?: CardioTotalsSource;
     intervals?: readonly CardioIntervalDraft[];
+    /** historical — правка завершённой сессии без reopen. */
+    mode?: 'open' | 'historical';
     now?: string;
   },
 ): Promise<{ cardio: CardioSession; intervals: CardioInterval[] }> {
   const now = input.now ?? nowIsoUtc();
-  const { item, session, cardio } = await requireOpenCardioItem(db, input.workoutItemId);
+  const mode = input.mode ?? 'open';
+  const { item, session, cardio } = await requireMutableCardioItem(
+    db,
+    input.workoutItemId,
+    mode,
+  );
 
   if (input.actual.kind !== cardio.loadKind) {
     throw new Error('Тип кардио не совпадает с упражнением.');
@@ -158,14 +179,19 @@ export async function confirmCardioSession(
     await appendWorkoutSessionEvent(db, {
       id: createId(),
       workoutSessionId: session.id,
-      eventType: 'CARDIO_SAVED',
+      eventType: mode === 'historical' ? 'MANUAL_EDIT' : 'CARDIO_SAVED',
       occurredAt: now,
       payloadJson: JSON.stringify({
+        kind: mode === 'historical' ? 'HISTORY_EDITED' : undefined,
+        entityKind: 'cardio_session',
+        entityId: cardio.id,
         workoutItemId: item.id,
         cardioSessionId: cardio.id,
         loadKind: cardio.loadKind,
         totalsSource,
         previousStatus: cardio.status,
+        previousValues: { actualParamsJson: cardio.actualParamsJson },
+        nextValues: { actualParamsJson: JSON.stringify(parsedActual) },
       }),
       comment: null,
       createdAt: now,
@@ -179,6 +205,13 @@ export async function confirmCardioSession(
   // После правки факта пересчитать PARTIAL/COMPLETED без массовой перезаписи истории.
   if (item.status === 'PARTIAL' || item.status === 'COMPLETED') {
     await recalculateCardioItemCompletionStatus(db, item.id, now);
+  }
+
+  if (mode === 'historical') {
+    const { recalculateTerminalSessionAfterHistoricalEdit } = await import(
+      '@/features/workout/historical-edit'
+    );
+    await recalculateTerminalSessionAfterHistoricalEdit(db, session.id, now);
   }
 
   return { cardio: updated, intervals: savedIntervals };
@@ -199,7 +232,7 @@ export async function setCardioTotalsSource(
   },
 ): Promise<CardioSession> {
   const now = input.now ?? nowIsoUtc();
-  const { cardio } = await requireOpenCardioItem(db, input.workoutItemId);
+  const { cardio } = await requireMutableCardioItem(db, input.workoutItemId, 'open');
   if (input.totalsSource === 'SEGMENTS' && cardio.loadKind !== 'swimming') {
     throw new Error('Режим сегментов доступен только для плавания.');
   }

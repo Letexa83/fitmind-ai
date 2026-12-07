@@ -323,18 +323,20 @@ export function StrengthSetsPanel(props: StrengthSetsPanelProps) {
               {summary.planCaption}
             </Text>
           </View>
-          <View
-            style={[
-              styles.summaryBlock,
-              { backgroundColor: palette.background, borderColor: palette.border },
-            ]}>
-            <Text style={[styles.summaryValue, { color: palette.text }]}>
-              {summary.extraValue}
-            </Text>
-            <Text style={[styles.summaryCaption, { color: palette.textMuted }]}>
-              Дополнительно
-            </Text>
-          </View>
+          {summary.plannedWorking != null ? (
+            <View
+              style={[
+                styles.summaryBlock,
+                { backgroundColor: palette.background, borderColor: palette.border },
+              ]}>
+              <Text style={[styles.summaryValue, { color: palette.text }]}>
+                {summary.extraValue}
+              </Text>
+              <Text style={[styles.summaryCaption, { color: palette.textMuted }]}>
+                Дополнительно
+              </Text>
+            </View>
+          ) : null}
           <View
             style={[
               styles.summaryBlock,

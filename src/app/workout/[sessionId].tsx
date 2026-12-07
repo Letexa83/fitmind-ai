@@ -70,12 +70,21 @@ import { completeWorkoutSession } from '@/features/workout/complete-session';
 import { confirmStrengthSet } from '@/features/workout/confirm-strength-set';
 import { discardWorkoutSession } from '@/features/workout/discard-session';
 import {
+  addHistoricalStrengthSet,
+  editHistoricalStrengthSet,
+  removeHistoricalStrengthSet,
+} from '@/features/workout/historical-edit';
+import {
   addStrengthSetToItem,
   editConfirmedStrengthSet,
   removeStrengthSet,
   setWeightAccountingModeForItem,
   unconfirmStrengthSet,
 } from '@/features/workout/manage-strength-sets';
+import {
+  shouldOfferReadiness,
+} from '@/features/workout/readiness-flow';
+import { cancelManualDraftSession } from '@/features/workout/start-manual-session';
 import { setSessionRestOverrideForItem } from '@/features/workout/session-rest-override';
 import {
   readSessionRestOverride,
@@ -171,7 +180,13 @@ function plannedWorkingFromItem(item: WorkoutItem): number | null {
   }
   try {
     const parsed = planLoadParamsSchema.safeParse(JSON.parse(item.planParamsJson));
-    if (parsed.success && parsed.data.kind === 'strength') {
+    if (
+      parsed.success &&
+      parsed.data.kind === 'strength' &&
+      parsed.data.freeForm !== true &&
+      parsed.data.sets != null &&
+      parsed.data.sets > 0
+    ) {
       return parsed.data.sets;
     }
   } catch {
@@ -183,10 +198,14 @@ function plannedWorkingFromItem(item: WorkoutItem): number | null {
 function planSummary(sets: readonly StrengthSet[], plannedWorking: number | null): string {
   const working = sets.filter((set) => set.setType === 'WORKING');
   if (working.length === 0 && plannedWorking === null) {
-    return 'План не задан';
+    return 'Без плановой цели';
+  }
+  if (plannedWorking == null) {
+    const confirmed = working.filter((set) => set.status === 'CONFIRMED').length;
+    return confirmed > 0 ? `Выполнено: ${confirmed} подх.` : 'Без плановой цели';
   }
   const first = working[0] ?? null;
-  const count = plannedWorking ?? working.length;
+  const count = plannedWorking;
   if (!first) {
     return `План: ${count} подх.`;
   }
@@ -248,10 +267,16 @@ function otherItemSubtitle(view: WorkoutItemWithSets): string {
 
   try {
     const parsed = planLoadParamsSchema.safeParse(JSON.parse(view.item.planParamsJson));
-    if (parsed.success && parsed.data.kind === 'swimming') {
+    if (!parsed.success || parsed.data.freeForm === true) {
+      return 'Без плановой цели';
+    }
+    if (parsed.data.kind === 'swimming') {
+      if (parsed.data.distanceMeters == null) {
+        return 'Без плановой цели';
+      }
       return `План ${parsed.data.distanceMeters} м`;
     }
-    if (parsed.success && parsed.data.kind === 'bike') {
+    if (parsed.data.kind === 'bike') {
       const parts: string[] = ['План'];
       if (parsed.data.distanceMeters != null) {
         parts.push(`${parsed.data.distanceMeters / 1000} км`);
@@ -262,9 +287,9 @@ function otherItemSubtitle(view: WorkoutItemWithSets): string {
       if (parsed.data.resistanceLevel != null) {
         parts.push(`ур. ${parsed.data.resistanceLevel}`);
       }
-      return parts.join(' · ');
+      return parts.length > 1 ? parts.join(' · ') : 'Без плановой цели';
     }
-    if (parsed.success && parsed.data.kind === 'treadmill') {
+    if (parsed.data.kind === 'treadmill') {
       const parts: string[] = ['План'];
       if (parsed.data.distanceMeters != null) {
         parts.push(`${parsed.data.distanceMeters / 1000} км`);
@@ -272,12 +297,12 @@ function otherItemSubtitle(view: WorkoutItemWithSets): string {
       if (parsed.data.durationSeconds != null) {
         parts.push(`${Math.round(parsed.data.durationSeconds / 60)} мин`);
       }
-      return parts.join(' ');
+      return parts.length > 1 ? parts.join(' ') : 'Без плановой цели';
     }
   } catch {
     // ignore
   }
-  return 'План не задан';
+  return 'Без плановой цели';
 }
 
 function completionAlertMessage(summary: {
@@ -342,8 +367,12 @@ export default function ActiveWorkoutScreen() {
   const db = useSQLiteContext();
   const { palette } = useResolvedTheme();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ sessionId?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    sessionId?: string | string[];
+    mode?: string | string[];
+  }>();
   const sessionId = oneParam(params.sessionId);
+  const screenMode = oneParam(params.mode);
 
   const [session, setSession] = useState<WorkoutSession | null>(null);
   const [items, setItems] = useState<WorkoutItemWithSets[]>([]);
@@ -418,10 +447,22 @@ export default function ActiveWorkoutScreen() {
 
     const timerView = await getRestTimerViewForSession(db, next.id);
     setRestView(timerView);
-    if (timerView?.isExpired) {
+    if (timerView?.isExpired && next.source !== 'MANUAL') {
       await signalRestTimerCompleted(await getAppSettings(db));
     }
-  }, [db, sessionId]);
+
+    const openStatuses = next.status === 'IN_PROGRESS' || next.status === 'PAUSED';
+    if (openStatuses && screenMode !== 'historical-edit') {
+      try {
+        const offerPre = await shouldOfferReadiness(db, next.id, 'PRE');
+        if (offerPre) {
+          router.replace(appHref(`/workout/readiness/${next.id}?phase=PRE`));
+        }
+      } catch {
+        // опрос не блокирует тренировку
+      }
+    }
+  }, [db, screenMode, sessionId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -433,6 +474,9 @@ export default function ActiveWorkoutScreen() {
   );
 
   const isOpen = session?.status === 'IN_PROGRESS' || session?.status === 'PAUSED';
+  const isHistoricalEdit = screenMode === 'historical-edit' && Boolean(session) && !isOpen;
+  const canEditResults = Boolean(isOpen || isHistoricalEdit);
+  const showRestTimer = Boolean(isOpen && session?.source !== 'MANUAL' && !isHistoricalEdit);
 
   useEffect(() => {
     if (!settings.keepAwakeDuringWorkout || !isOpen) {
@@ -617,6 +661,15 @@ export default function ActiveWorkoutScreen() {
     rirSelection?: RirSelection;
     isCorrection: boolean;
   }) {
+    if (isHistoricalEdit) {
+      await editHistoricalStrengthSet(db, {
+        setId: input.set.id,
+        weightKg: input.weightKg,
+        reps: input.reps,
+        rirSelection: input.rirSelection,
+      });
+      return;
+    }
     if (input.isCorrection) {
       await editConfirmedStrengthSet(db, {
         strengthSetId: input.set.id,
@@ -741,7 +794,7 @@ export default function ActiveWorkoutScreen() {
             onPress: () =>
               void runAction(async () => {
                 await completeWorkoutSession(db, { sessionId: session.id });
-                router.back();
+                router.replace(appHref(`/workout/summary/${session.id}`));
               }),
           });
         }
@@ -754,7 +807,7 @@ export default function ActiveWorkoutScreen() {
                   sessionId: session.id,
                   forcePartial: true,
                 });
-                router.back();
+                router.replace(appHref(`/workout/summary/${session.id}`));
               }),
           });
         }
@@ -813,20 +866,30 @@ export default function ActiveWorkoutScreen() {
                   },
                   {
                     key: 'discard',
-                    title: 'Ошибочный запуск',
+                    title:
+                      session.source === 'MANUAL'
+                        ? 'Отменить внесение'
+                        : 'Ошибочный запуск',
                     destructive: true,
                     onPress: () => {
                       Alert.alert(
-                        'Аннулировать запуск?',
+                        session.source === 'MANUAL'
+                          ? 'Отменить внесение?'
+                          : 'Аннулировать запуск?',
                         'Только если нет сохранённых результатов.',
                         [
                           { text: 'Отмена', style: 'cancel' },
                           {
-                            text: 'Аннулировать',
+                            text:
+                              session.source === 'MANUAL' ? 'Отменить' : 'Аннулировать',
                             style: 'destructive',
                             onPress: () =>
                               void runAction(async () => {
-                                await discardWorkoutSession(db, session.id);
+                                if (session.source === 'MANUAL') {
+                                  await cancelManualDraftSession(db, session.id);
+                                } else {
+                                  await discardWorkoutSession(db, session.id);
+                                }
                                 router.back();
                               }),
                           },
@@ -839,7 +902,27 @@ export default function ActiveWorkoutScreen() {
             ) : null,
         }}
       />
-      {session && isOpen ? (
+      {session && isHistoricalEdit ? (
+        <View style={[styles.modeBanner, { backgroundColor: palette.card, borderColor: palette.border }]}>
+          <Text variant="bodyMedium" style={{ color: palette.warning }}>
+            Режим правки прошлых результатов. Таймер и завершение недоступны.
+          </Text>
+        </View>
+      ) : null}
+      {session && !isOpen && !isHistoricalEdit ? (
+        <View style={[styles.modeBanner, { backgroundColor: palette.card, borderColor: palette.border }]}>
+          <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+            Просмотр сохранённых результатов. Данные не изменяются.
+          </Text>
+          <Button
+            compact
+            mode="text"
+            onPress={() => router.push(appHref(`/workout/summary/${session.id}`))}>
+            Открыть итоги
+          </Button>
+        </View>
+      ) : null}
+      {session && showRestTimer ? (
         <View
           style={[
             styles.timerDock,
@@ -991,7 +1074,8 @@ export default function ActiveWorkoutScreen() {
                     : null,
                   exercise: exerciseThumbs[activeView.item.exerciseId],
                 })}
-                isOpenSession={Boolean(isOpen)}
+                isOpenSession={Boolean(canEditResults)}
+                hideActiveControls={Boolean(isHistoricalEdit)}
                 busy={busy}
                 palette={palette}
                 weightStepKg={1}
@@ -1021,22 +1105,44 @@ export default function ActiveWorkoutScreen() {
                       actual: input.actual,
                       totalsSource: input.totalsSource,
                       intervals: input.intervals,
+                      mode: isHistoricalEdit ? 'historical' : 'open',
                     });
                   }, 'save_set')
                 }
                 onCompleteExercise={() =>
                   void runAction(async () => {
+                    if (isHistoricalEdit) {
+                      return;
+                    }
                     await finishActiveExercise();
                   })
                 }
                 onAddWorkingSet={() =>
                   void runAction(async () => {
+                    if (isHistoricalEdit) {
+                      await addHistoricalStrengthSet(db, {
+                        workoutItemId: activeView.item.id,
+                        setType: 'WORKING',
+                        weightKg: null,
+                        reps: 1,
+                      });
+                      return;
+                    }
                     const created = await addWorkingSetToItem(db, activeView.item.id);
                     setPendingOpenSetId(created.id);
                   }, 'save_set')
                 }
                 onAddWarmup={() =>
                   void runAction(async () => {
+                    if (isHistoricalEdit) {
+                      await addHistoricalStrengthSet(db, {
+                        workoutItemId: activeView.item.id,
+                        setType: 'WARMUP',
+                        weightKg: null,
+                        reps: 1,
+                      });
+                      return;
+                    }
                     const created = await addStrengthSetToItem(db, {
                       workoutItemId: activeView.item.id,
                       setType: 'WARMUP',
@@ -1046,11 +1152,20 @@ export default function ActiveWorkoutScreen() {
                 }
                 onUnconfirm={(setId) =>
                   void runAction(async () => {
+                    if (isHistoricalEdit) {
+                      throw new Error(
+                        'В историческом режиме удалите ошибочный подход, а не снимайте подтверждение.',
+                      );
+                    }
                     await unconfirmStrengthSet(db, setId);
                   }, 'save_set')
                 }
                 onDeleteSet={(setId) =>
                   void runAction(async () => {
+                    if (isHistoricalEdit) {
+                      await removeHistoricalStrengthSet(db, setId);
+                      return;
+                    }
                     await removeStrengthSet(db, setId);
                   }, 'delete_set')
                 }
@@ -1283,14 +1398,34 @@ export default function ActiveWorkoutScreen() {
                   Добавить упражнение
                 </Button>
               ) : null}
-              {!isOpen ? (
+              {isHistoricalEdit ? (
+                <Button mode="contained" onPress={() => router.back()}>
+                  Готово
+                </Button>
+              ) : !isOpen ? (
                 <>
                   {canReopenToday ? (
                     <Button mode="contained" disabled={busy} onPress={promptReopenSession}>
                       Возобновить тренировку
                     </Button>
                   ) : null}
-                  <Button mode="outlined" onPress={() => router.back()}>
+                  <Button
+                    mode="outlined"
+                    onPress={() =>
+                      router.push(appHref(`/workout/summary/${session?.id ?? ''}`))
+                    }>
+                    Итоги
+                  </Button>
+                  <Button
+                    mode="outlined"
+                    onPress={() =>
+                      router.push(
+                        appHref(`/workout/${session?.id ?? ''}?mode=historical-edit`),
+                      )
+                    }>
+                    Редактировать результаты
+                  </Button>
+                  <Button mode="text" onPress={() => router.back()}>
                     Назад
                   </Button>
                 </>
@@ -1324,6 +1459,8 @@ function ActiveExerciseCard(props: {
   iconKey: string | null;
   photoThumb: { relativePath: string | null; photoCount: number };
   isOpenSession: boolean;
+  /** Историческая правка: без завершения упражнения / skip / replace. */
+  hideActiveControls?: boolean;
   busy: boolean;
   palette: ReturnType<typeof useResolvedTheme>['palette'];
   weightStepKg: number;
@@ -1362,6 +1499,7 @@ function ActiveExerciseCard(props: {
     iconKey,
     photoThumb,
     isOpenSession,
+    hideActiveControls = false,
     busy,
     palette,
     weightStepKg,
@@ -1390,20 +1528,25 @@ function ActiveExerciseCard(props: {
   const weightMode = weightModeFromSets(sets);
   const plannedWorking = plannedWorkingFromItem(item);
   const needsResume =
-    item.status === 'COMPLETED' ||
-    item.status === 'PARTIAL' ||
-    item.status === 'SKIPPED';
+    !hideActiveControls &&
+    (item.status === 'COMPLETED' ||
+      item.status === 'PARTIAL' ||
+      item.status === 'SKIPPED');
   const canEdit = isOpenSession && item.status !== 'REPLACED';
-  /** Добавление подходов / завершение — только в рабочем статусе. */
+  /** Добавление подходов / завершение — только в рабочем статусе (или historical-edit). */
   const canRun =
     isOpenSession &&
-    (item.status === 'NOT_STARTED' || item.status === 'IN_PROGRESS');
-  const canRemove = canHardRemoveWorkoutItem({
-    addSource: item.addSource,
-    itemStatus: item.status,
-    hasConfirmedStrength: sets.some((set) => set.status === 'CONFIRMED'),
-    hasConfirmedCardio: cardio?.status === 'CONFIRMED',
-  });
+    (hideActiveControls ||
+      item.status === 'NOT_STARTED' ||
+      item.status === 'IN_PROGRESS');
+  const canRemove =
+    !hideActiveControls &&
+    canHardRemoveWorkoutItem({
+      addSource: item.addSource,
+      itemStatus: item.status,
+      hasConfirmedStrength: sets.some((set) => set.status === 'CONFIRMED'),
+      hasConfirmedCardio: cardio?.status === 'CONFIRMED',
+    });
   const displayStatus = resolveUserFacingExerciseStatus({
     item,
     sets,
@@ -1498,23 +1641,27 @@ function ActiveExerciseCard(props: {
                       },
                     ]
                   : []),
-                {
-                  key: 'rest',
-                  title: sessionRest?.workingRestSeconds
-                    ? `Отдых сессии: ${sessionRest.workingRestSeconds} с`
-                    : 'Отдых на эту тренировку',
-                  onPress: promptSessionRest,
-                },
-                {
-                  key: 'skip',
-                  title: 'Пропустить упражнение',
-                  onPress: onSkipExercise,
-                },
-                {
-                  key: 'replace',
-                  title: 'Заменить упражнение',
-                  onPress: onReplaceExercise,
-                },
+                ...(!hideActiveControls
+                  ? [
+                      {
+                        key: 'rest',
+                        title: sessionRest?.workingRestSeconds
+                          ? `Отдых сессии: ${sessionRest.workingRestSeconds} с`
+                          : 'Отдых на эту тренировку',
+                        onPress: promptSessionRest,
+                      },
+                      {
+                        key: 'skip',
+                        title: 'Пропустить упражнение',
+                        onPress: onSkipExercise,
+                      },
+                      {
+                        key: 'replace',
+                        title: 'Заменить упражнение',
+                        onPress: onReplaceExercise,
+                      },
+                    ]
+                  : []),
                 ...(canRemove
                   ? [
                       {
@@ -1594,7 +1741,7 @@ function ActiveExerciseCard(props: {
             onUnconfirm={onUnconfirm}
             onDelete={onDeleteSet}
             onChangeWeightMode={onChangeWeightMode}
-            onCompleteExercise={onCompleteExercise}
+            onCompleteExercise={hideActiveControls ? () => undefined : onCompleteExercise}
           />
         ) : null}
 
@@ -1612,7 +1759,7 @@ function ActiveExerciseCard(props: {
                 : null
             }
             onConfirm={(actual) => onConfirmCardio({ actual })}
-            onCompleteExercise={onCompleteExercise}
+            onCompleteExercise={hideActiveControls ? () => undefined : onCompleteExercise}
           />
         ) : null}
 
@@ -1630,7 +1777,7 @@ function ActiveExerciseCard(props: {
                 : null
             }
             onConfirm={(actual) => onConfirmCardio({ actual })}
-            onCompleteExercise={onCompleteExercise}
+            onCompleteExercise={hideActiveControls ? () => undefined : onCompleteExercise}
           />
         ) : null}
 
@@ -1656,7 +1803,7 @@ function ActiveExerciseCard(props: {
                 intervals: input.intervals,
               })
             }
-            onCompleteExercise={onCompleteExercise}
+            onCompleteExercise={hideActiveControls ? () => undefined : onCompleteExercise}
           />
         ) : null}
 
@@ -1684,6 +1831,12 @@ function ActiveExerciseCard(props: {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { padding: 16, gap: 12 },
+  modeBanner: {
+    borderBottomWidth: 1,
+    gap: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
   headerBlock: { gap: 6 },
   headerTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   progressTrack: { height: 4, borderRadius: 2, overflow: 'hidden' },

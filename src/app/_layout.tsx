@@ -61,6 +61,9 @@ function RootNavigator() {
           <Stack.Screen name="schedule/[id]" options={{ title: 'Тренировка' }} />
           <Stack.Screen name="workout/[sessionId]" options={{ title: 'Тренировка' }} />
           <Stack.Screen name="workout/add-exercise" options={{ title: 'Добавить упражнение' }} />
+          <Stack.Screen name="workout/summary/[sessionId]" options={{ title: 'Итоги тренировки' }} />
+          <Stack.Screen name="workout/readiness/[sessionId]" options={{ title: 'Оценка' }} />
+          <Stack.Screen name="workout/manual" options={{ title: 'Задним числом' }} />
         </Stack>
       </ThemeProvider>
     </PaperProvider>

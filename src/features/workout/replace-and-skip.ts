@@ -17,6 +17,7 @@ import {
 import { getWorkoutSession } from '@/database/repositories/workout-sessions-repository';
 import { appendWorkoutSessionEvent } from '@/database/repositories/workout-session-events-repository';
 import { getAppSettings } from '@/database/repositories/settings-repository';
+import { freeFormPlanParamsJson } from '@/domain/workout/free-plan-params';
 import type { WorkoutItem } from '@/domain/workout/schemas';
 import { setActiveWorkoutItemPreference } from '@/features/workout/active-item-preference';
 import { createPlannedCardioSessionForItem } from '@/features/workout/create-cardio-session';
@@ -106,54 +107,11 @@ export async function replaceWorkoutExercise(
       })
     : null;
 
-  const planParamsJson =
-    exercise.loadKind === 'strength'
-      ? JSON.stringify({
-          kind: 'strength',
-          sets: 0,
-          minReps: 1,
-          maxReps: 1,
-          weightKg: null,
-          restSeconds: null,
-          warmupRestSeconds: null,
-          autoStartRestTimer: null,
-          targetRir: null,
-          dumbbellWeightMode: exercise.dumbbellWeightMode,
-          notes: null,
-          freeForm: true,
-        })
-      : exercise.loadKind === 'swimming'
-        ? JSON.stringify({
-            kind: 'swimming',
-            distanceMeters: 500,
-            durationSeconds: null,
-            poolLengthMeters: settings.preferredPoolLengthMeters ?? 25,
-            stroke: settings.preferredSwimStroke ?? 'breaststroke',
-            targetIntensity: null,
-            notes: null,
-            freeForm: true,
-          })
-        : exercise.loadKind === 'treadmill'
-          ? JSON.stringify({
-              kind: 'treadmill',
-              distanceMeters: 2500,
-              durationSeconds: 1800,
-              mode: 'walking',
-              targetSpeedKmh: null,
-              inclinePercent: null,
-              targetIntensity: null,
-              notes: null,
-              freeForm: true,
-            })
-          : JSON.stringify({
-              kind: 'bike',
-              distanceMeters: 10000,
-              durationSeconds: 1800,
-              resistanceLevel: 5,
-              targetIntensity: null,
-              notes: null,
-              freeForm: true,
-            });
+  const planParamsJson = freeFormPlanParamsJson(exercise.loadKind, {
+    dumbbellWeightMode: exercise.dumbbellWeightMode,
+    preferredPoolLengthMeters: settings.preferredPoolLengthMeters,
+    preferredSwimStroke: settings.preferredSwimStroke,
+  });
 
   let resultItem: WorkoutItem = item;
 

@@ -61,13 +61,44 @@ export async function completeWorkoutItem(
       );
     }
 
-    nextStatus =
-      working.length > 0 && confirmedWorking.length >= working.length ? 'COMPLETED' : 'PARTIAL';
+    let freeForm = false;
+    let plannedWorkingTarget: number | null = null;
+    try {
+      const plan = JSON.parse(item.planParamsJson) as {
+        freeForm?: boolean;
+        sets?: number;
+      };
+      freeForm = plan.freeForm === true || item.addSource === 'ADDED';
+      if (
+        !freeForm &&
+        typeof plan.sets === 'number' &&
+        Number.isInteger(plan.sets) &&
+        plan.sets > 0
+      ) {
+        plannedWorkingTarget = plan.sets;
+      }
+    } catch {
+      freeForm = item.addSource === 'ADDED';
+    }
+
+    if (freeForm) {
+      // Без фиктивного знаменателя: достаточно подтверждённого факта.
+      nextStatus = confirmedWorking.length > 0 ? 'COMPLETED' : 'PARTIAL';
+    } else if (plannedWorkingTarget != null) {
+      nextStatus =
+        confirmedWorking.length >= plannedWorkingTarget ? 'COMPLETED' : 'PARTIAL';
+    } else {
+      nextStatus =
+        working.length > 0 && confirmedWorking.length >= working.length
+          ? 'COMPLETED'
+          : 'PARTIAL';
+    }
     payload = {
       ...payload,
       status: nextStatus,
       confirmedWorking: confirmedWorking.length,
-      plannedWorking: working.length,
+      plannedWorking: plannedWorkingTarget ?? working.length,
+      freeForm,
     };
   } else if (item.loadKind === 'swimming' || item.loadKind === 'bike' || item.loadKind === 'treadmill') {
     const cardio = await getCardioSessionByWorkoutItem(db, item.id);
