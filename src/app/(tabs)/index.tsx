@@ -317,7 +317,7 @@ export default function TodayScreen() {
     return () => subscription.remove();
   }, [refresh]);
 
-  const { main: mainEntries, completed: completedEntries } = useMemo(
+  const { main: mainEntries, closed: closedEntries } = useMemo(
     () => partitionTodayWorkoutEntries(todayEntries),
     [todayEntries],
   );
@@ -465,6 +465,26 @@ export default function TodayScreen() {
           </SectionCard>
         ) : null}
 
+        {mainEntries.length === 0 && closedEntries.length > 0 ? (
+          <View
+            style={[
+              styles.emptyClosed,
+              { backgroundColor: palette.card, borderColor: palette.border },
+            ]}>
+            <Text variant="titleMedium" style={{ color: palette.text }}>
+              На сегодня нет незавершённых тренировок
+            </Text>
+            <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+              Можно начать свободную тренировку или открыть список закрытых.
+            </Text>
+            {!completedExpanded ? (
+              <Button mode="outlined" onPress={() => setCompletedExpanded(true)}>
+                Показать закрытые
+              </Button>
+            ) : null}
+          </View>
+        ) : null}
+
         {mainEntries.map((entry) => (
           <TodayWorkoutCard
             key={entry.key}
@@ -477,7 +497,7 @@ export default function TodayScreen() {
           />
         ))}
 
-        {completedEntries.length > 0 ? (
+        {closedEntries.length > 0 ? (
           <View style={styles.completedBlock}>
             <Pressable
               accessibilityRole="button"
@@ -485,14 +505,14 @@ export default function TodayScreen() {
               onPress={() => setCompletedExpanded((value) => !value)}
               style={styles.completedHeader}>
               <Text variant="titleSmall" style={{ color: palette.text, flex: 1 }}>
-                {`Завершённые тренировки · ${completedEntries.length}`}
+                {`Завершённые и закрытые · ${closedEntries.length}`}
               </Text>
               <Text variant="bodySmall" style={{ color: palette.textMuted }}>
                 {completedExpanded ? 'свернуть' : 'показать'}
               </Text>
             </Pressable>
             {completedExpanded
-              ? completedEntries.map((entry) => (
+              ? closedEntries.map((entry) => (
                   <TodayWorkoutCard
                     key={entry.key}
                     entry={entry}
@@ -625,6 +645,12 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
     padding: 8,
+  },
+  emptyClosed: {
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 10,
+    padding: 14,
   },
   completedBlock: {
     gap: 8,

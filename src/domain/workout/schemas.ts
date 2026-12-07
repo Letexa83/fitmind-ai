@@ -58,6 +58,15 @@ export const planSnapshotSchema = z.object({
   templateName: z.string().min(1).max(200).nullable(),
   scheduledWorkoutId: z.string().uuid().nullable(),
   scheduledLocalDate: localDateSchema.nullable(),
+  /** Снимок политики отдыха версии программы на момент старта (не меняется задним числом). */
+  restPolicy: z
+    .object({
+      autoStartRestTimer: z.boolean().nullable(),
+      workingRestSeconds: z.number().int().min(15).max(3600).nullable(),
+      warmupRestSeconds: z.number().int().min(15).max(3600).nullable(),
+    })
+    .nullable()
+    .optional(),
   items: z.array(planSnapshotItemSchema),
 });
 

@@ -36,7 +36,7 @@ export function WorkoutCard({
   const { palette } = useResolvedTheme();
   const statusColor = WORKOUT_STATUS_COLOR[userStatus];
   const isActive = userStatus === 'IN_PROGRESS' || userStatus === 'PAUSED';
-  const showMetrics = Boolean(metrics && isActive);
+  const showMetrics = Boolean(metrics);
   const durationLabel = formatDurationHms(metrics?.durationSeconds ?? 0);
 
   return (

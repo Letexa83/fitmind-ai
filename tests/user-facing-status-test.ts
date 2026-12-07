@@ -108,21 +108,24 @@ function entry(
   };
 }
 
-describe('сортировка и раздел завершённых на Сегодня', () => {
-  test('порядок: выполняется → пауза → частичная → прерванная; завершённые отдельно', () => {
+describe('сортировка и раздел закрытых на Сегодня', () => {
+  test('порядок в общем списке; в основном только PLANNED/IN_PROGRESS/PAUSED', () => {
     const entries = [
       entry('c', 'COMPLETED'),
       entry('i', 'IN_PROGRESS'),
       entry('a', 'PAUSED'),
       entry('part', 'PARTIALLY_COMPLETED'),
       entry('ab', 'ABANDONED'),
+      entry('p', 'PLANNED'),
+      entry('m', 'MISSED'),
+      entry('x', 'CANCELLED'),
     ];
 
     const sorted = sortTodayWorkoutEntries(entries).map((item) => item.key);
-    expect(sorted).toEqual(['i', 'a', 'part', 'ab', 'c']);
+    expect(sorted).toEqual(['i', 'a', 'p', 'part', 'ab', 'm', 'x', 'c']);
 
-    const { main, completed } = partitionTodayWorkoutEntries(entries);
-    expect(completed.map((item) => item.key)).toEqual(['c']);
-    expect(main.map((item) => item.key)).toEqual(['i', 'a', 'part', 'ab']);
+    const { main, closed } = partitionTodayWorkoutEntries(entries);
+    expect(main.map((item) => item.key)).toEqual(['i', 'a', 'p']);
+    expect(closed.map((item) => item.key)).toEqual(['part', 'ab', 'm', 'x', 'c']);
   });
 });

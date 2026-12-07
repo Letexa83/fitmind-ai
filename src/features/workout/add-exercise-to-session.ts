@@ -2,10 +2,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { getEquipment } from '@/database/repositories/equipment-repository';
 import { getExercise } from '@/database/repositories/exercises-repository';
-import {
-  insertStrengthSet,
-  listStrengthSetsByWorkoutItem,
-} from '@/database/repositories/strength-sets-repository';
+import { insertStrengthSet } from '@/database/repositories/strength-sets-repository';
 import {
   getWorkoutItem,
   insertWorkoutItem,
@@ -15,6 +12,7 @@ import { getWorkoutSession } from '@/database/repositories/workout-sessions-repo
 import { appendWorkoutSessionEvent } from '@/database/repositories/workout-session-events-repository';
 import type { StrengthSet, WorkoutItem } from '@/domain/workout/schemas';
 import { setActiveWorkoutItemPreference } from '@/features/workout/active-item-preference';
+import { addStrengthSetToItem } from '@/features/workout/manage-strength-sets';
 import { createId } from '@/utils/id';
 import { nowIsoUtc } from '@/utils/datetime';
 
@@ -75,7 +73,9 @@ export async function addExerciseToSession(
     minReps: 1,
     maxReps: 1,
     weightKg: null,
-    restSeconds: exercise.recommendedRestSeconds,
+    restSeconds: null,
+    warmupRestSeconds: null,
+    autoStartRestTimer: null,
     targetRir: null,
     dumbbellWeightMode: exercise.dumbbellWeightMode,
     notes: null,
@@ -181,34 +181,10 @@ export async function addWorkingSetToItem(
     throw new Error('Подходы доступны только для силовых упражнений.');
   }
 
-  const sets = await listStrengthSetsByWorkoutItem(db, item.id);
-  const nextIndex = sets.reduce((max, set) => Math.max(max, set.setIndex), 0) + 1;
-  const template = sets[sets.length - 1] ?? null;
-
-  return insertStrengthSet(db, {
-    id: createId(),
-    workoutItemId: item.id,
-    setIndex: nextIndex,
+  // Предлагаем предыдущие фактические значения через общий путь добавления.
+  return addStrengthSetToItem(db, {
+    workoutItemId,
     setType: 'WORKING',
-    planWeightKg: null,
-    planMinReps: null,
-    planMaxReps: null,
-    actualWeightKg: null,
-    actualReps: null,
-    weightOrigin: 'ABSENT',
-    repsOrigin: 'ABSENT',
-    weightAccountingMode: template?.weightAccountingMode ?? 'UNSUPPORTED',
-    implementCount: template?.implementCount ?? null,
-    side: null,
-    rir: null,
-    rirIsFourPlus: false,
-    subjectiveEffort: null,
-    status: 'PLANNED',
-    equipmentId: item.equipmentId,
-    equipmentSnapshotJson: item.equipmentSnapshotJson,
-    performedAt: null,
-    comment: null,
-    createdAt: now,
-    updatedAt: now,
+    now,
   });
 }

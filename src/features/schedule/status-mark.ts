@@ -87,6 +87,37 @@ export function primaryScheduleMark(
   };
 }
 
+const USER_STATUS_MARK_RANK: Record<UserFacingWorkoutStatus, number> = {
+  IN_PROGRESS: 0,
+  PAUSED: 1,
+  PLANNED: 2,
+  PARTIALLY_COMPLETED: 3,
+  ABANDONED: 4,
+  MISSED: 5,
+  CANCELLED: 6,
+  COMPLETED: 7,
+};
+
+/** Индикатор дня по пользовательским статусам (план + свободные факты). */
+export function primaryDayActivityMark(
+  statuses: readonly UserFacingWorkoutStatus[],
+): ScheduleMark | null {
+  if (statuses.length === 0) {
+    return null;
+  }
+  const sorted = [...statuses].sort(
+    (left, right) => USER_STATUS_MARK_RANK[left] - USER_STATUS_MARK_RANK[right],
+  );
+  const mark = userFacingStatusMark(sorted[0]!);
+  if (statuses.length === 1) {
+    return mark;
+  }
+  return {
+    ...mark,
+    shortLabel: `${mark.shortLabel}+${statuses.length - 1}`,
+  };
+}
+
 export function scheduleStatusColor(status: ScheduleStatus): string {
   return colorForStatus(status);
 }

@@ -464,6 +464,7 @@ export async function duplicateProgram(
     source: 'manual',
     comment: 'Копия программы',
     changeReason: null,
+    restPolicy: tree.version.restPolicy,
     createdAt: now,
     publishedAt: null,
   });

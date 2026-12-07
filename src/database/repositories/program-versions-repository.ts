@@ -19,6 +19,7 @@ import {
   type ProgramVersionTree,
   type WorkoutTemplateWithItems,
 } from '@/domain/programs/schemas';
+import { parseRestPolicyJson, serializeRestPolicy } from '@/domain/workout/rest-policy';
 
 type VersionRow = {
   id: string;
@@ -28,6 +29,7 @@ type VersionRow = {
   source: string;
   comment: string | null;
   change_reason: string | null;
+  rest_policy_json?: string | null;
   created_at: string;
   published_at: string | null;
 };
@@ -43,6 +45,7 @@ function mapVersion(row: VersionRow): ProgramVersion {
       source: row.source,
       comment: row.comment,
       changeReason: row.change_reason,
+      restPolicy: parseRestPolicyJson(row.rest_policy_json),
       createdAt: row.created_at,
       publishedAt: row.published_at,
     },
@@ -134,8 +137,9 @@ export async function insertDraftProgramVersion(
   try {
     await db.runAsync(
       `INSERT INTO program_versions (
-        id, program_id, version_number, status, source, comment, change_reason, created_at, published_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, program_id, version_number, status, source, comment, change_reason,
+        rest_policy_json, created_at, published_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       parsed.id,
       parsed.programId,
       parsed.versionNumber,
@@ -143,6 +147,7 @@ export async function insertDraftProgramVersion(
       parsed.source,
       parsed.comment,
       parsed.changeReason,
+      serializeRestPolicy(parsed.restPolicy),
       parsed.createdAt,
       parsed.publishedAt,
     );
@@ -174,10 +179,11 @@ export async function updateDraftProgramVersion(
 
   await assertProgramVersionIsDraft(db, parsed.id);
   await db.runAsync(
-    `UPDATE program_versions SET source = ?, comment = ?, change_reason = ? WHERE id = ?`,
+    `UPDATE program_versions SET source = ?, comment = ?, change_reason = ?, rest_policy_json = ? WHERE id = ?`,
     parsed.source,
     parsed.comment,
     parsed.changeReason,
+    serializeRestPolicy(parsed.restPolicy),
     parsed.id,
   );
   return parsed;
@@ -268,6 +274,7 @@ export async function cloneProgramVersionAsDraft(
     source: meta.source,
     comment: meta.comment,
     changeReason: meta.changeReason,
+    restPolicy: source.restPolicy,
     createdAt: meta.createdAt,
     publishedAt: null,
   });

@@ -88,6 +88,7 @@ export async function buildPlanSnapshotForScheduledWorkout(
     templateName: template.name,
     scheduledWorkoutId: scheduled.id,
     scheduledLocalDate: scheduled.localDate,
+    restPolicy: version.restPolicy,
     items,
   });
 }
@@ -107,6 +108,7 @@ export function buildEmptyFreePlanSnapshot(now = nowIsoUtc()): PlanSnapshot {
     templateName: null,
     scheduledWorkoutId: null,
     scheduledLocalDate: null,
+    restPolicy: null,
     items: [],
   });
 }

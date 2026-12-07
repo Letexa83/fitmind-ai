@@ -6,6 +6,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 
 import { DateInput } from '@/components/date-input';
 import { FormField } from '@/components/form-field';
+import { ProgramRestPolicySection } from '@/components/program-rest-policy-section';
 import { PublishSyncDialog } from '@/components/publish-sync-dialog';
 import { TemplateItemDialog } from '@/components/template-item-dialog';
 import { getProgram } from '@/database/repositories/programs-repository';
@@ -13,7 +14,11 @@ import {
   getDraftProgramVersion,
   getLatestPublishedProgramVersion,
   getProgramVersionTree,
+  updateDraftProgramVersion,
 } from '@/database/repositories/program-versions-repository';
+import { getAppSettings } from '@/database/repositories/settings-repository';
+import type { AppSettings } from '@/domain/settings/schemas';
+import type { RestPolicy } from '@/domain/workout/rest-policy';
 import { PROGRAM_SCHEDULE_MODE_LABEL } from '@/domain/programs/constants';
 import type {
   Program,
@@ -67,8 +72,10 @@ export function ProgramEditor({ programId }: ProgramEditorProps) {
   const [nameDraft, setNameDraft] = useState('');
   const [startDraft, setStartDraft] = useState<string | null>(null);
   const [durationDraft, setDurationDraft] = useState('');
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
 
   const load = useCallback(async () => {
+    setAppSettings(await getAppSettings(db));
     const current = await getProgram(db, programId);
     setProgram(current);
     if (!current) {
@@ -201,6 +208,26 @@ export function ProgramEditor({ programId }: ProgramEditorProps) {
         {PROGRAM_SCHEDULE_MODE_LABEL[program.scheduleMode]}
         {program.isActive ? ' · активная' : ' · не активная'}
       </Text>
+
+      {appSettings && tree ? (
+        <ProgramRestPolicySection
+          value={tree.version.restPolicy}
+          appSettings={appSettings}
+          editable={editable}
+          busy={busy}
+          onSave={(policy: RestPolicy | null) => {
+            void run(async () => {
+              if (!draftTree) {
+                throw new Error('Сначала создайте черновик программы.');
+              }
+              await updateDraftProgramVersion(db, {
+                ...draftTree.version,
+                restPolicy: policy,
+              });
+            });
+          }}
+        />
+      ) : null}
       {program.scheduleMode === 'floating' ? (
         <Text variant="bodySmall" style={{ color: palette.textMuted }}>
           {`Очередь: ${program.sequencePosition}. Цель — ${program.targetWorkoutsPerWeek} в неделю. Даты плавающего графика сами не создаются — назначьте их в календаре или на экране «Сегодня».`}

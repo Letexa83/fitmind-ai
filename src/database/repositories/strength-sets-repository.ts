@@ -192,3 +192,43 @@ export async function updateStrengthSet(
 
   return parsed;
 }
+
+export async function deleteStrengthSet(db: SQLiteDatabase, id: string): Promise<void> {
+  const current = await getStrengthSet(db, id);
+  if (!current) {
+    throw new Error('Силовой подход не найден.');
+  }
+  await db.runAsync('DELETE FROM strength_sets WHERE id = ?', id);
+}
+
+/**
+ * После удаления подхода со сдвигом вниз: каждый k → k-1 в порядке возрастания.
+ * Не использует временные индексы вне CHECK (1..100).
+ * Порядок ASC гарантирует, что целевой слот уже свободен (UNIQUE).
+ */
+export async function shiftStrengthSetIndexesAfterDelete(
+  db: SQLiteDatabase,
+  input: {
+    workoutItemId: string;
+    deletedIndex: number;
+    nowIso: string;
+  },
+): Promise<StrengthSet[]> {
+  const sets = await listStrengthSetsByWorkoutItem(db, input.workoutItemId);
+  const toShift = sets
+    .filter((set) => set.setIndex > input.deletedIndex)
+    .sort((a, b) => a.setIndex - b.setIndex);
+  for (const set of toShift) {
+    const nextIndex = set.setIndex - 1;
+    if (nextIndex < 1 || nextIndex > 100) {
+      throw new Error('Некорректный индекс подхода при перенумерации.');
+    }
+    await db.runAsync(
+      'UPDATE strength_sets SET set_index = ?, updated_at = ? WHERE id = ?',
+      nextIndex,
+      input.nowIso,
+      set.id,
+    );
+  }
+  return listStrengthSetsByWorkoutItem(db, input.workoutItemId);
+}

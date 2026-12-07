@@ -9,14 +9,16 @@ function confirmedCount(sets: readonly StrengthSet[]): number {
   return sets.filter((set) => set.status === 'CONFIRMED').length;
 }
 
-function isIncomplete(view: WorkoutItemWithSets): boolean {
+/** Рабочий незавершённый: ещё не ушёл в сворачиваемый раздел. */
+function isWorkingIncomplete(view: WorkoutItemWithSets): boolean {
   const status = view.item.status;
-  return status === 'NOT_STARTED' || status === 'IN_PROGRESS' || status === 'PARTIAL';
+  return status === 'NOT_STARTED' || status === 'IN_PROGRESS';
 }
 
 /**
- * Выбор раскрытой карточки: сохранённое предпочтение → IN_PROGRESS →
- * с подтверждёнными подходами → первое незавершённое → первое в списке.
+ * Выбор раскрытой карточки: явное предпочтение → IN_PROGRESS →
+ * с подтверждёнными подходами → первое рабочее незавершённое.
+ * Не авто-раскрывает завершённые/пропущенные.
  */
 export function resolveActiveWorkoutItemId(
   views: readonly WorkoutItemWithSets[],
@@ -26,7 +28,11 @@ export function resolveActiveWorkoutItemId(
     return null;
   }
 
-  if (preferredItemId && views.some((view) => view.item.id === preferredItemId)) {
+  if (
+    preferredItemId &&
+    preferredItemId.length > 0 &&
+    views.some((view) => view.item.id === preferredItemId)
+  ) {
     return preferredItemId;
   }
 
@@ -36,25 +42,20 @@ export function resolveActiveWorkoutItemId(
   }
 
   const withResults = views.find(
-    (view) => isIncomplete(view) && confirmedCount(view.sets) > 0,
+    (view) => isWorkingIncomplete(view) && confirmedCount(view.sets) > 0,
   );
   if (withResults) {
     return withResults.item.id;
   }
 
-  const firstIncomplete = views.find(isIncomplete);
-  if (firstIncomplete) {
-    return firstIncomplete.item.id;
-  }
-
-  return views[0]?.item.id ?? null;
+  return views.find(isWorkingIncomplete)?.item.id ?? null;
 }
 
 export function suggestNextIncompleteItemId(
   views: readonly WorkoutItemWithSets[],
   currentItemId: string,
 ): string | null {
-  const incomplete = views.filter(isIncomplete);
+  const incomplete = views.filter(isWorkingIncomplete);
   if (incomplete.length === 0) {
     return null;
   }

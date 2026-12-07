@@ -73,6 +73,7 @@ export async function createProgramWithDraft(
     source: 'manual',
     comment: null,
     changeReason: null,
+    restPolicy: null,
     createdAt: now,
     publishedAt: null,
   });

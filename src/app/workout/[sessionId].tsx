@@ -1,27 +1,41 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Button, IconButton, Text, TextInput } from 'react-native-paper';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
+import { Button, Text } from 'react-native-paper';
 import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { RestTimerBar } from '@/components/workout/rest-timer-bar';
+import { SessionExercisePreviewCard } from '@/components/workout/session-exercise-preview-card';
+import { StrengthSetsPanel } from '@/components/workout/strength-sets-panel';
+import { WorkoutStatusRow } from '@/components/workout-status-row';
+import { OverflowMenu } from '@/components/ui/overflow-menu';
+import { getAppSettings } from '@/database/repositories/settings-repository';
 import { listStrengthSetsByWorkoutItem } from '@/database/repositories/strength-sets-repository';
 import { listWorkoutItemsBySession } from '@/database/repositories/workout-items-repository';
 import {
   countConfirmedResults,
   getWorkoutSession,
 } from '@/database/repositories/workout-sessions-repository';
-import { WorkoutStatusRow } from '@/components/workout-status-row';
-import {
-  WEIGHT_ACCOUNTING_MODE_LABEL,
-  WORKOUT_ITEM_STATUS_LABEL,
-  type WeightAccountingMode,
-} from '@/domain/workout/constants';
+import type { WeightAccountingMode } from '@/domain/workout/constants';
 import type { StrengthSet, WorkoutItem, WorkoutSession } from '@/domain/workout/schemas';
 import {
   computeActiveDurationSeconds,
   isReopenableWorkoutSessionStatus,
 } from '@/domain/workout/lifecycle';
+import { computeStrengthVolume } from '@/domain/workout/strength-volume';
+import { planLoadParamsSchema } from '@/domain/programs/load-params';
 import {
+  clearActiveWorkoutItemPreference,
   getActiveWorkoutItemPreference,
   setActiveWorkoutItemPreference,
 } from '@/features/workout/active-item-preference';
@@ -30,34 +44,80 @@ import { completeWorkoutItem } from '@/features/workout/complete-workout-item';
 import { completeWorkoutSession } from '@/features/workout/complete-session';
 import { confirmStrengthSet } from '@/features/workout/confirm-strength-set';
 import { discardWorkoutSession } from '@/features/workout/discard-session';
-import { pauseWorkoutSession, resumeWorkoutSession } from '@/features/workout/pause-resume-session';
-import { reopenWorkoutSession } from '@/features/workout/reopen-session';
 import {
-  countItemSetProgress,
+  addStrengthSetToItem,
+  editConfirmedStrengthSet,
+  removeStrengthSet,
+  setWeightAccountingModeForItem,
+  unconfirmStrengthSet,
+} from '@/features/workout/manage-strength-sets';
+import { setSessionRestOverrideForItem } from '@/features/workout/session-rest-override';
+import {
+  readSessionRestOverride,
+  resolveRestForWorkoutItem,
+} from '@/features/workout/resolve-rest-settings';
+import type { RestPolicy } from '@/domain/workout/rest-policy';
+import { pauseWorkoutSession, resumeWorkoutSession } from '@/features/workout/pause-resume-session';
+import {
+  findPreviousComparableResult,
+  type PreviousComparableResult,
+} from '@/features/workout/previous-comparable-result';
+import { reopenWorkoutSession } from '@/features/workout/reopen-session';
+import { skipWorkoutItem } from '@/features/workout/replace-and-skip';
+import {
+  adjustRestTimer,
+  getRestTimerViewForSession,
+  pauseRestTimer,
+  resolveDefaultRestDurationMs,
+  resumeRestTimer,
+  skipRestTimer,
+  startRestTimer,
+  type RestTimerView,
+} from '@/features/workout/rest-timer';
+import {
+  cancelRestTimerNotification,
+  scheduleRestTimerNotification,
+  signalRestTimerCompleted,
+} from '@/features/workout/rest-timer-feedback';
+import {
   resolveActiveWorkoutItemId,
   suggestNextIncompleteItemId,
   type WorkoutItemWithSets,
 } from '@/features/workout/resolve-active-item';
+import {
+  countFullyCompletedExercises,
+  partitionSessionExercises,
+  resolveUserFacingExerciseStatus,
+} from '@/features/workout/resolve-exercise-item-status';
+import { resumeWorkoutItem } from '@/features/workout/resume-workout-item';
 import { resolveUserFacingWorkoutStatus } from '@/features/workout/resolve-user-facing-status';
+import {
+  EXERCISE_STATUS_COLOR,
+  EXERCISE_STATUS_ICON,
+  EXERCISE_STATUS_LABEL,
+} from '@/theme/workout-item-status';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { buildSessionCompletionSummary } from '@/features/workout/session-completion-summary';
+import {
+  logWorkoutDiagnostic,
+  toUserFacingWorkoutError,
+} from '@/features/workout/user-facing-workout-error';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
+import { useAppStore } from '@/stores/app-store';
+import type { RirSelection } from '@/domain/workout/rir';
 import { toLocalDateString } from '@/utils/datetime';
-import { formatDisplayDateTimeFromIso } from '@/utils/display-date';
-import { errorMessage } from '@/utils/error-message';
 import { formatDurationHms } from '@/utils/format-duration';
 import { appHref, oneParam } from '@/utils/route-params';
-
-type DraftFields = {
-  weight: string;
-  reps: string;
-};
 
 function equipmentNameFromItem(item: WorkoutItem): string | null {
   if (!item.equipmentSnapshotJson) {
     return null;
   }
   try {
-    const parsed = JSON.parse(item.equipmentSnapshotJson) as { name?: string; unavailable?: boolean };
+    const parsed = JSON.parse(item.equipmentSnapshotJson) as {
+      name?: string;
+      unavailable?: boolean;
+    };
     if (parsed.unavailable) {
       return 'Оборудование недоступно в справочнике';
     }
@@ -71,24 +131,67 @@ function weightModeFromSets(sets: readonly StrengthSet[]): WeightAccountingMode 
   return sets[0]?.weightAccountingMode ?? 'UNSUPPORTED';
 }
 
-function planSummary(sets: readonly StrengthSet[]): string {
+function plannedWorkingFromItem(item: WorkoutItem): number | null {
+  if (item.loadKind !== 'strength') {
+    return null;
+  }
+  try {
+    const parsed = planLoadParamsSchema.safeParse(JSON.parse(item.planParamsJson));
+    if (parsed.success && parsed.data.kind === 'strength') {
+      return parsed.data.sets;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function planSummary(sets: readonly StrengthSet[], plannedWorking: number | null): string {
   const working = sets.filter((set) => set.setType === 'WORKING');
-  if (working.length === 0) {
+  if (working.length === 0 && plannedWorking === null) {
     return 'План не задан';
   }
-  const first = working[0]!;
+  const first = working[0] ?? null;
+  const count = plannedWorking ?? working.length;
+  if (!first) {
+    return `План: ${count} подх.`;
+  }
   const reps =
     first.planMaxReps && first.planMaxReps !== first.planMinReps
       ? `${first.planMinReps ?? '—'}–${first.planMaxReps}`
       : `${first.planMinReps ?? '—'}`;
-  return `${working.length} подх. · ${first.planWeightKg ?? '—'} кг · ${reps} повт.`;
+  const weight =
+    first.planWeightKg !== null && first.planWeightKg !== undefined
+      ? `${first.planWeightKg} кг`
+      : 'Вес не задан';
+  return `План: ${count} × ${reps} · ${weight}`;
 }
 
-function formatSetProgressLabel(progress: { confirmed: number; planned: number }): string {
-  if (progress.planned > 0) {
-    return `${progress.confirmed}/${progress.planned}`;
+function otherItemSubtitle(view: WorkoutItemWithSets): string {
+  if (view.item.loadKind === 'strength') {
+    const planned = plannedWorkingFromItem(view.item);
+    const confirmed = view.sets.filter(
+      (set) => set.setType === 'WORKING' && set.status === 'CONFIRMED',
+    ).length;
+    if (planned !== null && planned > 0) {
+      return `${confirmed} из ${planned} подходов`;
+    }
+    return confirmed > 0 ? `Подтверждено: ${confirmed}` : 'Подходы не начаты';
   }
-  return String(progress.confirmed);
+
+  try {
+    const parsed = planLoadParamsSchema.safeParse(JSON.parse(view.item.planParamsJson));
+    if (parsed.success && parsed.data.kind === 'swimming') {
+      return `${parsed.data.distanceMeters} м`;
+    }
+    if (parsed.success && parsed.data.kind === 'bike') {
+      const minutes = Math.round(parsed.data.durationSeconds / 60);
+      return `${minutes} мин · уровень ${parsed.data.resistanceLevel}`;
+    }
+  } catch {
+    // ignore
+  }
+  return 'План не задан';
 }
 
 function completionAlertMessage(summary: {
@@ -97,20 +200,20 @@ function completionAlertMessage(summary: {
   remainingItems: number;
   confirmedResults: number;
 }): string {
-  const lines = [
+  return [
     `Выполнено упражнений: ${summary.completedItems}`,
     `Частично выполнено: ${summary.partialItems}`,
     `Осталось: ${summary.remainingItems}`,
     `Подтверждено подходов: ${summary.confirmedResults}`,
     '',
     'Незавершённые упражнения и подходы не будут записаны как выполненные.',
-  ];
-  return lines.join('\n');
+  ].join('\n');
 }
 
 export default function ActiveWorkoutScreen() {
   const db = useSQLiteContext();
   const { palette } = useResolvedTheme();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ sessionId?: string | string[] }>();
   const sessionId = oneParam(params.sessionId);
 
@@ -120,8 +223,14 @@ export default function ActiveWorkoutScreen() {
   const [confirmedCount, setConfirmedCount] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [drafts, setDrafts] = useState<Record<string, DraftFields>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [restView, setRestView] = useState<RestTimerView | null>(null);
+  const [previousByItem, setPreviousByItem] = useState<
+    Record<string, PreviousComparableResult | null>
+  >({});
+  const [pendingOpenSetId, setPendingOpenSetId] = useState<string | null>(null);
+  const [completedExpanded, setCompletedExpanded] = useState(false);
+  const settings = useAppStore((state) => state.settings);
 
   const reload = useCallback(async () => {
     if (!sessionId) {
@@ -149,15 +258,50 @@ export default function ActiveWorkoutScreen() {
     const preferred = await getActiveWorkoutItemPreference(db, next.id);
     const resolved = resolveActiveWorkoutItemId(views, preferred);
     setActiveItemId(resolved);
+
+    const timerView = await getRestTimerViewForSession(db, next.id);
+    setRestView(timerView);
+    if (timerView?.isExpired) {
+      await signalRestTimerCompleted(await getAppSettings(db));
+    }
   }, [db, sessionId]);
 
   useFocusEffect(
     useCallback(() => {
-      void reload().catch((error: unknown) => setMessage(errorMessage(error)));
+      void reload().catch((error: unknown) => {
+        logWorkoutDiagnostic(error, 'reload');
+        setMessage(toUserFacingWorkoutError(error));
+      });
     }, [reload]),
   );
 
   const isOpen = session?.status === 'IN_PROGRESS' || session?.status === 'PAUSED';
+
+  useEffect(() => {
+    if (!settings.keepAwakeDuringWorkout || !isOpen) {
+      void deactivateKeepAwake('fitmind-workout');
+      return;
+    }
+    void activateKeepAwakeAsync('fitmind-workout');
+    return () => {
+      void deactivateKeepAwake('fitmind-workout');
+    };
+  }, [settings.keepAwakeDuringWorkout, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !session) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void getRestTimerViewForSession(db, session.id).then((view) => {
+        setRestView(view);
+        if (view?.isExpired) {
+          void signalRestTimerCompleted(settings);
+        }
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [db, isOpen, session, settings]);
 
   useEffect(() => {
     if (!session || !isOpen) {
@@ -186,18 +330,51 @@ export default function ActiveWorkoutScreen() {
 
   const durationLabel = formatDurationHms(durationSeconds);
 
-  const activeView = useMemo(
-    () => items.find((view) => view.item.id === activeItemId) ?? null,
+  const partitions = useMemo(
+    () => partitionSessionExercises(items, activeItemId),
     [items, activeItemId],
   );
-  const otherViews = useMemo(
-    () => items.filter((view) => view.item.id !== activeItemId),
-    [items, activeItemId],
+  const activeView = partitions.active;
+  const remainingViews = useMemo(
+    () => [...partitions.paused, ...partitions.notStarted],
+    [partitions.paused, partitions.notStarted],
   );
 
-  const completedItems = items.filter(
-    (view) => view.item.status === 'COMPLETED' || view.item.status === 'PARTIAL',
-  ).length;
+  useEffect(() => {
+    if (!session || !activeView || activeView.item.loadKind !== 'strength') {
+      return;
+    }
+    if (!settings.suggestPreviousResultsEnabled) {
+      return;
+    }
+    const mode = weightModeFromSets(activeView.sets);
+    const template = activeView.sets[0] ?? null;
+    const itemId = activeView.item.id;
+    let cancelled = false;
+    void findPreviousComparableResult(db, {
+      currentSessionId: session.id,
+      exerciseId: activeView.item.exerciseId,
+      equipmentId: activeView.item.equipmentId,
+      weightAccountingMode: mode,
+      implementCount: template?.implementCount ?? null,
+      side: template?.side ?? null,
+    })
+      .then((result) => {
+        if (!cancelled) {
+          setPreviousByItem((prev) => ({ ...prev, [itemId]: result }));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPreviousByItem((prev) => ({ ...prev, [itemId]: null }));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeView, db, session, settings.suggestPreviousResultsEnabled]);
+
+  const completedFully = countFullyCompletedExercises(items);
 
   const canReopenToday =
     session !== null &&
@@ -209,14 +386,23 @@ export default function ActiveWorkoutScreen() {
     ? appHref(`/workout/add-exercise?sessionId=${session.id}`)
     : null;
 
-  async function runAction(action: () => Promise<void>) {
+  async function runAction(
+    action: () => Promise<void>,
+    fallback: 'delete_set' | 'save_set' | 'generic' = 'generic',
+  ) {
     setBusy(true);
     setMessage(null);
     try {
       await action();
       await reload();
     } catch (error) {
-      setMessage(errorMessage(error));
+      logWorkoutDiagnostic(error, fallback);
+      setMessage(toUserFacingWorkoutError(error, fallback));
+      try {
+        await reload();
+      } catch (reloadError) {
+        logWorkoutDiagnostic(reloadError, 'reload-after-error');
+      }
     } finally {
       setBusy(false);
     }
@@ -227,60 +413,46 @@ export default function ActiveWorkoutScreen() {
       return;
     }
     setActiveItemId(itemId);
+    setPendingOpenSetId(null);
     try {
       await setActiveWorkoutItemPreference(db, session.id, itemId);
     } catch (error) {
-      setMessage(errorMessage(error));
+      logWorkoutDiagnostic(error, 'select-item');
+      setMessage(toUserFacingWorkoutError(error));
     }
   }
 
-  function draftFor(set: StrengthSet): DraftFields {
-    if (drafts[set.id]) {
-      return drafts[set.id]!;
+  async function saveSet(input: {
+    set: StrengthSet;
+    weightKg: number | null;
+    reps: number;
+    rirSelection?: RirSelection;
+    isCorrection: boolean;
+  }) {
+    if (input.isCorrection) {
+      await editConfirmedStrengthSet(db, {
+        strengthSetId: input.set.id,
+        actualWeightKg: input.weightKg,
+        actualReps: input.reps,
+        rirSelection: input.rirSelection,
+      });
+      return;
     }
-    const weight =
-      set.actualWeightKg !== null && set.actualWeightKg !== undefined
-        ? String(set.actualWeightKg)
-        : set.weightOrigin === 'ABSENT'
-          ? ''
-          : set.planWeightKg !== null && set.planWeightKg !== undefined
-            ? String(set.planWeightKg)
-            : '';
-    const reps =
-      set.actualReps !== null && set.actualReps !== undefined
-        ? String(set.actualReps)
-        : set.repsOrigin === 'ABSENT'
-          ? ''
-          : set.planMinReps !== null && set.planMinReps !== undefined
-            ? String(set.planMinReps)
-            : '';
-    return { weight, reps };
-  }
-
-  function updateDraft(setId: string, patch: Partial<DraftFields>) {
-    setDrafts((prev) => {
-      const current = prev[setId] ?? { weight: '', reps: '' };
-      return { ...prev, [setId]: { ...current, ...patch } };
+    const result = await confirmStrengthSet(db, {
+      strengthSetId: input.set.id,
+      actualWeightKg: input.weightKg,
+      actualReps: input.reps,
+      rirSelection: input.rirSelection,
     });
-  }
-
-  async function confirmSet(set: StrengthSet) {
-    const draft = draftFor(set);
-    const weightRaw = draft.weight.trim().replace(',', '.');
-    const repsRaw = draft.reps.trim().replace(',', '.');
-    const weight = weightRaw.length === 0 ? null : Number.parseFloat(weightRaw);
-    const reps = Number.parseInt(repsRaw, 10);
-    if (weightRaw.length > 0 && !Number.isFinite(weight)) {
-      throw new Error('Укажите корректный вес в килограммах.');
+    if (result.restTimerStarted && result.set.performedAt) {
+      const ends = await getRestTimerViewForSession(db, sessionId!);
+      if (ends?.timer.endsAt) {
+        await scheduleRestTimerNotification({
+          endsAtIso: ends.timer.endsAt,
+          settings: await getAppSettings(db),
+        });
+      }
     }
-    if (!Number.isFinite(reps) || reps < 0) {
-      throw new Error('Укажите количество повторений.');
-    }
-    await confirmStrengthSet(db, {
-      strengthSetId: set.id,
-      actualWeightKg: weight,
-      actualReps: reps,
-    });
   }
 
   async function finishActiveExercise() {
@@ -292,6 +464,9 @@ export default function ActiveWorkoutScreen() {
     if (nextId) {
       await setActiveWorkoutItemPreference(db, session.id, nextId);
       setActiveItemId(nextId);
+    } else {
+      await clearActiveWorkoutItemPreference(db, session.id);
+      setActiveItemId(null);
     }
   }
 
@@ -396,13 +571,10 @@ export default function ActiveWorkoutScreen() {
           });
         }
 
-        Alert.alert(
-          'Завершить тренировку?',
-          completionAlertMessage(summary),
-          buttons,
-        );
+        Alert.alert('Завершить тренировку?', completionAlertMessage(summary), buttons);
       } catch (error) {
-        setMessage(errorMessage(error));
+        logWorkoutDiagnostic(error, 'finish-prompt');
+        setMessage(toUserFacingWorkoutError(error));
       } finally {
         setBusy(false);
       }
@@ -410,44 +582,209 @@ export default function ActiveWorkoutScreen() {
   }
 
   return (
-    <View style={[styles.screen, { backgroundColor: palette.background }]}>
-      <Stack.Screen options={{ title: 'Тренировка' }} />
-      <ScrollView contentContainerStyle={styles.content}>
+    <KeyboardAvoidingView
+      style={[styles.screen, { backgroundColor: palette.background }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={insets.top + 56}>
+      <Stack.Screen
+        options={{
+          title: session?.title ?? 'Тренировка',
+          headerRight: () =>
+            session && isOpen ? (
+              <OverflowMenu
+                accessibilityLabel="Меню тренировки"
+                items={[
+                  ...(session.status === 'IN_PROGRESS'
+                    ? [
+                        {
+                          key: 'pause',
+                          title: 'Пауза',
+                          onPress: () =>
+                            void runAction(async () => {
+                              await pauseWorkoutSession(db, session.id);
+                            }),
+                        },
+                      ]
+                    : []),
+                  ...(session.status === 'PAUSED'
+                    ? [
+                        {
+                          key: 'resume',
+                          title: 'Возобновить',
+                          onPress: () =>
+                            void runAction(async () => {
+                              await resumeWorkoutSession(db, session.id);
+                            }),
+                        },
+                      ]
+                    : []),
+                  {
+                    key: 'finish',
+                    title: 'Завершить тренировку',
+                    onPress: promptFinishSession,
+                  },
+                  {
+                    key: 'discard',
+                    title: 'Ошибочный запуск',
+                    destructive: true,
+                    onPress: () => {
+                      Alert.alert(
+                        'Аннулировать запуск?',
+                        'Только если нет сохранённых результатов.',
+                        [
+                          { text: 'Отмена', style: 'cancel' },
+                          {
+                            text: 'Аннулировать',
+                            style: 'destructive',
+                            onPress: () =>
+                              void runAction(async () => {
+                                await discardWorkoutSession(db, session.id);
+                                router.back();
+                              }),
+                          },
+                        ],
+                      );
+                    },
+                  },
+                ]}
+              />
+            ) : null,
+        }}
+      />
+      {session && isOpen ? (
+        <View
+          style={[
+            styles.timerDock,
+            {
+              backgroundColor: palette.background,
+              borderBottomColor: palette.border,
+              paddingHorizontal: 12,
+              paddingTop: 8,
+              paddingBottom: 8,
+            },
+          ]}>
+          <RestTimerBar
+            view={restView}
+            defaultSeconds={settings.defaultRestSeconds}
+            busy={busy}
+            onPause={() =>
+              void runAction(async () => {
+                await pauseRestTimer(db, session.id);
+                await cancelRestTimerNotification();
+              })
+            }
+            onResume={() =>
+              void runAction(async () => {
+                const timer = await resumeRestTimer(db, session.id);
+                if (timer?.endsAt) {
+                  await scheduleRestTimerNotification({
+                    endsAtIso: timer.endsAt,
+                    settings: await getAppSettings(db),
+                  });
+                }
+              })
+            }
+            onSkip={() =>
+              void runAction(async () => {
+                await skipRestTimer(db, session.id);
+                await cancelRestTimerNotification();
+              })
+            }
+            onAdjust={(deltaMs) =>
+              void runAction(async () => {
+                const timer = await adjustRestTimer(db, {
+                  sessionId: session.id,
+                  deltaMs,
+                });
+                await cancelRestTimerNotification();
+                if (timer?.status === 'RUNNING' && timer.endsAt) {
+                  await scheduleRestTimerNotification({
+                    endsAtIso: timer.endsAt,
+                    settings: await getAppSettings(db),
+                  });
+                }
+              })
+            }
+            onManualStart={() =>
+              void runAction(async () => {
+                let durationMs: number;
+                if (activeView && activeView.item.loadKind === 'strength') {
+                  const resolved = await resolveRestForWorkoutItem(db, {
+                    session,
+                    item: activeView.item,
+                    setType: 'WORKING',
+                    isLastPlannedWorkingSet: false,
+                  });
+                  durationMs = Math.max(15, resolved.durationSeconds) * 1000;
+                } else {
+                  durationMs = await resolveDefaultRestDurationMs(db, null);
+                }
+                const timer = await startRestTimer(db, {
+                  sessionId: session.id,
+                  durationMs,
+                });
+                if (timer.endsAt) {
+                  await scheduleRestTimerNotification({
+                    endsAtIso: timer.endsAt,
+                    settings: await getAppSettings(db),
+                  });
+                }
+              })
+            }
+          />
+        </View>
+      ) : null}
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 48) }]}
+        keyboardShouldPersistTaps="handled">
         {!session ? (
           <Text style={{ color: palette.textMuted }}>Сессия не найдена.</Text>
         ) : (
           <>
             <View style={styles.headerBlock}>
-              <Text variant="headlineSmall" style={{ color: palette.text }}>
-                {session.title}
-              </Text>
-              {session.planSnapshot.programName ? (
-                <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-                  {session.planSnapshot.programName}
-                  {session.planSnapshot.planningCycleNumber
-                    ? ` · цикл ${session.planSnapshot.planningCycleNumber}`
-                    : ''}
+              <View style={styles.headerTop}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  {session.planSnapshot.programName ? (
+                    <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+                      {session.planSnapshot.programName}
+                      {session.planSnapshot.planningCycleNumber
+                        ? ` · цикл №${session.planSnapshot.planningCycleNumber}`
+                        : ''}
+                    </Text>
+                  ) : (
+                    <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+                      Свободная тренировка
+                    </Text>
+                  )}
+                  <WorkoutStatusRow
+                    status={resolveUserFacingWorkoutStatus({
+                      sessionStatus: session.status,
+                    })}
+                  />
+                </View>
+                <Text variant="titleLarge" style={{ color: palette.primary }}>
+                  {durationLabel}
                 </Text>
-              ) : null}
-              <WorkoutStatusRow
-                status={resolveUserFacingWorkoutStatus({ sessionStatus: session.status })}
-              />
+              </View>
               <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-                Старт {formatDisplayDateTimeFromIso(session.startedAt)}
+                Завершено упражнений: {completedFully} из {items.length}
+                {confirmedCount > 0 ? ` · подходов: ${confirmedCount}` : ''}
               </Text>
-            </View>
-
-            <View style={[styles.metaCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-              <Text variant="labelLarge" style={{ color: palette.textMuted }}>
-                Продолжительность
-              </Text>
-              <Text variant="headlineSmall" style={{ color: palette.text }}>
-                {durationLabel}
-              </Text>
-              <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-                Прогресс: {completedItems} из {items.length} упр. · подтверждено подходов:{' '}
-                {confirmedCount}
-              </Text>
+              <View
+                style={[
+                  styles.progressTrack,
+                  { backgroundColor: palette.border },
+                ]}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      backgroundColor: '#22C55E',
+                      width: `${items.length === 0 ? 0 : Math.round((completedFully / items.length) * 100)}%`,
+                    },
+                  ]}
+                />
+              </View>
             </View>
 
             {message ? (
@@ -459,12 +796,22 @@ export default function ActiveWorkoutScreen() {
             {activeView ? (
               <ActiveExerciseCard
                 view={activeView}
-                isOpenSession={isOpen}
+                isOpenSession={Boolean(isOpen)}
                 busy={busy}
                 palette={palette}
-                draftFor={draftFor}
-                updateDraft={updateDraft}
-                onConfirm={(set) => void runAction(async () => confirmSet(set))}
+                weightStepKg={1}
+                previous={
+                  settings.suggestPreviousResultsEnabled
+                    ? (previousByItem[activeView.item.id] ?? null)
+                    : null
+                }
+                pendingOpenSetId={pendingOpenSetId}
+                onPendingOpenConsumed={() => setPendingOpenSetId(null)}
+                onSaveSet={(input) =>
+                  void runAction(async () => {
+                    await saveSet(input);
+                  }, 'save_set')
+                }
                 onCompleteExercise={() =>
                   void runAction(async () => {
                     await finishActiveExercise();
@@ -472,7 +819,59 @@ export default function ActiveWorkoutScreen() {
                 }
                 onAddWorkingSet={() =>
                   void runAction(async () => {
-                    await addWorkingSetToItem(db, activeView.item.id);
+                    const created = await addWorkingSetToItem(db, activeView.item.id);
+                    setPendingOpenSetId(created.id);
+                  }, 'save_set')
+                }
+                onAddWarmup={() =>
+                  void runAction(async () => {
+                    const created = await addStrengthSetToItem(db, {
+                      workoutItemId: activeView.item.id,
+                      setType: 'WARMUP',
+                    });
+                    setPendingOpenSetId(created.id);
+                  }, 'save_set')
+                }
+                onUnconfirm={(setId) =>
+                  void runAction(async () => {
+                    await unconfirmStrengthSet(db, setId);
+                  }, 'save_set')
+                }
+                onDeleteSet={(setId) =>
+                  void runAction(async () => {
+                    await removeStrengthSet(db, setId);
+                  }, 'delete_set')
+                }
+                onChangeWeightMode={(mode) =>
+                  void runAction(async () => {
+                    await setWeightAccountingModeForItem(db, {
+                      workoutItemId: activeView.item.id,
+                      weightAccountingMode: mode,
+                    });
+                  }, 'save_set')
+                }
+                onSkipExercise={() =>
+                  void runAction(async () => {
+                    await skipWorkoutItem(db, { workoutItemId: activeView.item.id });
+                    const nextId = suggestNextIncompleteItemId(items, activeView.item.id);
+                    if (nextId && session) {
+                      await setActiveWorkoutItemPreference(db, session.id, nextId);
+                      setActiveItemId(nextId);
+                    }
+                  })
+                }
+                onSessionRestOverride={(policy) =>
+                  void runAction(async () => {
+                    await setSessionRestOverrideForItem(db, {
+                      workoutItemId: activeView.item.id,
+                      policy,
+                    });
+                  })
+                }
+                onResumeExercise={() =>
+                  void runAction(async () => {
+                    await resumeWorkoutItem(db, activeView.item.id);
+                    setActiveItemId(activeView.item.id);
                   })
                 }
               />
@@ -497,40 +896,86 @@ export default function ActiveWorkoutScreen() {
                   </Button>
                 ) : null}
               </View>
+            ) : remainingViews.length === 0 ? (
+              <View
+                style={[
+                  styles.emptyState,
+                  { backgroundColor: palette.card, borderColor: palette.border },
+                ]}>
+                <Text variant="titleMedium" style={{ color: palette.text }}>
+                  Все упражнения обработаны
+                </Text>
+                <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+                  Можно добавить упражнение, открыть завершённые или завершить тренировку.
+                </Text>
+                {partitions.hidden.length > 0 && !completedExpanded ? (
+                  <Button mode="outlined" onPress={() => setCompletedExpanded(true)}>
+                    Показать завершённые
+                  </Button>
+                ) : null}
+              </View>
             ) : null}
 
-            {otherViews.length > 0 ? (
+            {remainingViews.length > 0 ? (
               <View style={styles.listBlock}>
-                <Text variant="titleMedium" style={{ color: palette.text }}>
-                  Остальные упражнения
-                </Text>
-                {otherViews.map((view) => {
-                  const progress = countItemSetProgress(view.sets);
-                  return (
-                    <Pressable
-                      key={view.item.id}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Открыть ${view.item.exerciseNameSnapshot}`}
-                      onPress={() => void selectItem(view.item.id)}
-                      style={[
-                        styles.compactCard,
-                        { backgroundColor: palette.card, borderColor: palette.border },
-                      ]}>
-                      <View style={styles.compactText}>
-                        <Text variant="titleSmall" style={{ color: palette.text }}>
-                          {view.item.exerciseNameSnapshot}
-                        </Text>
-                        <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-                          {WORKOUT_ITEM_STATUS_LABEL[view.item.status]} · подходы{' '}
-                          {formatSetProgressLabel(progress)}
-                        </Text>
-                      </View>
-                      <Text variant="titleMedium" style={{ color: palette.primary }}>
-                        ›
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+                <View style={styles.sectionHeader}>
+                  <Text variant="titleMedium" style={{ color: palette.text }}>
+                    Остальные упражнения
+                  </Text>
+                  <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+                    {remainingViews.length}
+                  </Text>
+                </View>
+                {remainingViews.map((view) => (
+                  <SessionExercisePreviewCard
+                    key={view.item.id}
+                    title={view.item.exerciseNameSnapshot}
+                    subtitle={otherItemSubtitle(view)}
+                    status={resolveUserFacingExerciseStatus({
+                      item: view.item,
+                      sets: view.sets,
+                      isActive: false,
+                    })}
+                    onPress={() => void selectItem(view.item.id)}
+                  />
+                ))}
+              </View>
+            ) : null}
+
+            {partitions.hidden.length > 0 ? (
+              <View style={styles.listBlock}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: completedExpanded }}
+                  onPress={() => setCompletedExpanded((value) => !value)}
+                  style={styles.completedHeader}>
+                  <MaterialCommunityIcons
+                    name="check-circle-outline"
+                    size={18}
+                    color="#22C55E"
+                  />
+                  <Text variant="titleSmall" style={{ color: palette.text, flex: 1 }}>
+                    {`Завершённые упражнения · ${partitions.hidden.length}`}
+                  </Text>
+                  <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+                    {completedExpanded ? 'свернуть' : 'показать'}
+                  </Text>
+                </Pressable>
+                {completedExpanded
+                  ? partitions.hidden.map((view) => (
+                      <SessionExercisePreviewCard
+                        key={view.item.id}
+                        title={view.item.exerciseNameSnapshot}
+                        subtitle={otherItemSubtitle(view)}
+                        status={resolveUserFacingExerciseStatus({
+                          item: view.item,
+                          sets: view.sets,
+                          isActive: false,
+                        })}
+                        onPress={() => void selectItem(view.item.id)}
+                      />
+                    ))
+                  : null}
               </View>
             ) : null}
 
@@ -543,61 +988,7 @@ export default function ActiveWorkoutScreen() {
                   Добавить упражнение
                 </Button>
               ) : null}
-              {session.status === 'IN_PROGRESS' ? (
-                <Button
-                  mode="outlined"
-                  disabled={busy}
-                  onPress={() =>
-                    void runAction(async () => {
-                      await pauseWorkoutSession(db, session.id);
-                    })
-                  }>
-                  Пауза
-                </Button>
-              ) : null}
-              {session.status === 'PAUSED' ? (
-                <Button
-                  mode="contained"
-                  disabled={busy}
-                  onPress={() =>
-                    void runAction(async () => {
-                      await resumeWorkoutSession(db, session.id);
-                    })
-                  }>
-                  Возобновить
-                </Button>
-              ) : null}
-              {isOpen ? (
-                <>
-                  <Button mode="contained" disabled={busy} onPress={promptFinishSession}>
-                    Завершить тренировку
-                  </Button>
-                  <Button
-                    mode="text"
-                    textColor={palette.error}
-                    disabled={busy}
-                    onPress={() => {
-                      Alert.alert(
-                        'Аннулировать запуск?',
-                        'Только если нет сохранённых результатов.',
-                        [
-                          { text: 'Отмена', style: 'cancel' },
-                          {
-                            text: 'Аннулировать',
-                            style: 'destructive',
-                            onPress: () =>
-                              void runAction(async () => {
-                                await discardWorkoutSession(db, session.id);
-                                router.back();
-                              }),
-                          },
-                        ],
-                      );
-                    }}>
-                    Ошибочный запуск
-                  </Button>
-                </>
-              ) : (
+              {!isOpen ? (
                 <>
                   {canReopenToday ? (
                     <Button mode="contained" disabled={busy} onPress={promptReopenSession}>
@@ -608,12 +999,16 @@ export default function ActiveWorkoutScreen() {
                     Назад
                   </Button>
                 </>
+              ) : (
+                <Button mode="contained" disabled={busy} onPress={promptFinishSession}>
+                  Завершить тренировку
+                </Button>
               )}
             </View>
           </>
         )}
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -622,197 +1017,250 @@ function ActiveExerciseCard(props: {
   isOpenSession: boolean;
   busy: boolean;
   palette: ReturnType<typeof useResolvedTheme>['palette'];
-  draftFor: (set: StrengthSet) => DraftFields;
-  updateDraft: (setId: string, patch: Partial<DraftFields>) => void;
-  onConfirm: (set: StrengthSet) => void;
+  weightStepKg: number;
+  previous: PreviousComparableResult | null;
+  pendingOpenSetId: string | null;
+  onPendingOpenConsumed: () => void;
+  onSaveSet: (input: {
+    set: StrengthSet;
+    weightKg: number | null;
+    reps: number;
+    rirSelection?: RirSelection;
+    isCorrection: boolean;
+  }) => void;
   onCompleteExercise: () => void;
   onAddWorkingSet: () => void;
+  onAddWarmup: () => void;
+  onUnconfirm: (setId: string) => void;
+  onDeleteSet: (setId: string) => void;
+  onChangeWeightMode: (mode: WeightAccountingMode) => void;
+  onSkipExercise: () => void;
+  onSessionRestOverride: (policy: RestPolicy | null) => void;
+  onResumeExercise: () => void;
 }) {
   const {
     view,
     isOpenSession,
     busy,
     palette,
-    draftFor,
-    updateDraft,
-    onConfirm,
+    weightStepKg,
+    previous,
+    pendingOpenSetId,
+    onPendingOpenConsumed,
+    onSaveSet,
     onCompleteExercise,
     onAddWorkingSet,
+    onAddWarmup,
+    onUnconfirm,
+    onDeleteSet,
+    onChangeWeightMode,
+    onSkipExercise,
+    onSessionRestOverride,
+    onResumeExercise,
   } = props;
   const { item, sets } = view;
   const equipmentName = equipmentNameFromItem(item);
   const weightMode = weightModeFromSets(sets);
-  const weightHint = WEIGHT_ACCOUNTING_MODE_LABEL[weightMode];
-  const progress = countItemSetProgress(sets);
-  const nextSet = sets.find((set) => set.status !== 'CONFIRMED') ?? null;
-  const canEdit = isOpenSession && item.status !== 'SKIPPED' && item.status !== 'REPLACED';
-  const progressLabel = formatSetProgressLabel(progress);
+  const plannedWorking = plannedWorkingFromItem(item);
+  const needsResume =
+    item.status === 'COMPLETED' ||
+    item.status === 'PARTIAL' ||
+    item.status === 'SKIPPED';
+  const canEdit = isOpenSession && item.status !== 'REPLACED';
+  /** Добавление подходов / завершение — только в рабочем статусе. */
+  const canRun =
+    isOpenSession &&
+    (item.status === 'NOT_STARTED' || item.status === 'IN_PROGRESS');
+  const displayStatus = resolveUserFacingExerciseStatus({
+    item,
+    sets,
+    isActive: item.status === 'NOT_STARTED' || item.status === 'IN_PROGRESS',
+  });
+  const accentColor = EXERCISE_STATUS_COLOR[displayStatus];
+  const volume = computeStrengthVolume(sets);
+  const sessionRest = readSessionRestOverride(item);
+
+  function promptSessionRest() {
+    Alert.alert(
+      'Отдых на эту тренировку',
+      'Меняет только последующие запуски таймера для этого упражнения. Программа и общие настройки не меняются.',
+      [
+        {
+          text: 'Сбросить (наследование)',
+          onPress: () => onSessionRestOverride(null),
+        },
+        {
+          text: 'Рабочий 60 с',
+          onPress: () =>
+            onSessionRestOverride({
+              autoStartRestTimer: sessionRest?.autoStartRestTimer ?? null,
+              workingRestSeconds: 60,
+              warmupRestSeconds: sessionRest?.warmupRestSeconds ?? null,
+            }),
+        },
+        {
+          text: 'Рабочий 90 с',
+          onPress: () =>
+            onSessionRestOverride({
+              autoStartRestTimer: sessionRest?.autoStartRestTimer ?? null,
+              workingRestSeconds: 90,
+              warmupRestSeconds: sessionRest?.warmupRestSeconds ?? null,
+            }),
+        },
+        {
+          text: 'Рабочий 120 с',
+          onPress: () =>
+            onSessionRestOverride({
+              autoStartRestTimer: sessionRest?.autoStartRestTimer ?? null,
+              workingRestSeconds: 120,
+              warmupRestSeconds: sessionRest?.warmupRestSeconds ?? null,
+            }),
+        },
+        { text: 'Отмена', style: 'cancel' },
+      ],
+    );
+  }
 
   return (
-    <View style={[styles.activeCard, { backgroundColor: palette.card, borderColor: palette.primary }]}>
-      <Text variant="labelLarge" style={{ color: palette.primary }}>
-        Активное упражнение
-      </Text>
-      <Text variant="titleLarge" style={{ color: palette.text }}>
-        {item.exerciseNameSnapshot}
-      </Text>
-      {equipmentName ? (
-        <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-          Оборудование: {equipmentName}
+    <View
+      style={[
+        styles.activeCard,
+        { backgroundColor: palette.card, borderColor: accentColor },
+      ]}>
+      <View style={[styles.activeStrip, { backgroundColor: accentColor }]} />
+      <View style={styles.activeBody}>
+        <View style={styles.activeHeader}>
+          <MaterialCommunityIcons
+            name={EXERCISE_STATUS_ICON[displayStatus] as keyof typeof MaterialCommunityIcons.glyphMap}
+            size={18}
+            color={accentColor}
+          />
+          <Text variant="labelLarge" style={{ color: accentColor, flex: 1 }}>
+            {displayStatus === 'ACTIVE'
+              ? 'Активное упражнение'
+              : EXERCISE_STATUS_LABEL[displayStatus]}
+          </Text>
+          {canRun ? (
+            <OverflowMenu
+              accessibilityLabel="Действия упражнения"
+              items={[
+                {
+                  key: 'volume',
+                  title:
+                    volume.totalVolumeKg !== null
+                      ? `Объём: ${Math.round(volume.totalVolumeKg)} кг`
+                      : 'Объём: —',
+                  onPress: () => {
+                    Alert.alert(
+                      'Силовой объём',
+                      volume.totalVolumeKg !== null
+                        ? `Рабочий: ${Math.round(volume.workingVolumeKg ?? 0)} кг\nРазминочный: ${Math.round(volume.warmupVolumeKg ?? 0)} кг`
+                        : volume.hasUnsupportedVolume
+                          ? 'Часть подходов без расчётного тоннажа. Уточните способ учёта веса.'
+                          : 'Недостаточно данных для расчёта объёма.',
+                    );
+                  },
+                },
+                {
+                  key: 'rest',
+                  title: sessionRest?.workingRestSeconds
+                    ? `Отдых сессии: ${sessionRest.workingRestSeconds} с`
+                    : 'Отдых на эту тренировку',
+                  onPress: promptSessionRest,
+                },
+                {
+                  key: 'skip',
+                  title: 'Пропустить упражнение',
+                  onPress: onSkipExercise,
+                },
+              ]}
+            />
+          ) : null}
+        </View>
+
+        <Text variant="titleLarge" style={{ color: palette.text }}>
+          {item.exerciseNameSnapshot}
         </Text>
-      ) : null}
-      <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-        Способ учёта веса: {weightHint}
-      </Text>
-      <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-        План: {planSummary(sets)}
-      </Text>
-      <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-        Статус: {WORKOUT_ITEM_STATUS_LABEL[item.status]} ·{' '}
-        {progress.planned > 0 ? `${progressLabel} подх.` : `подтверждено ${progressLabel}`}
-      </Text>
+        {equipmentName ? (
+          <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+            {equipmentName}
+          </Text>
+        ) : null}
+        <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+          {planSummary(sets, plannedWorking)}
+        </Text>
+        <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+          {previous
+            ? `Предыдущий: ${previous.displayDate} · ${previous.summaryLabel}`
+            : 'Нет предыдущих результатов'}
+        </Text>
 
-      <View style={styles.tableHeader}>
-        <Text style={[styles.colIndex, { color: palette.textMuted }]}>Подход</Text>
-        <Text style={[styles.colWeight, { color: palette.textMuted }]}>Вес, кг</Text>
-        <Text style={[styles.colReps, { color: palette.textMuted }]}>Повторы</Text>
-        <Text style={[styles.colDone, { color: palette.textMuted }]}>Готово</Text>
+        {needsResume && isOpenSession ? (
+          <Button mode="contained" disabled={busy} onPress={onResumeExercise}>
+            Продолжить упражнение
+          </Button>
+        ) : null}
+
+        {item.loadKind === 'strength' ? (
+          <StrengthSetsPanel
+            sets={sets}
+            plannedWorking={plannedWorking}
+            weightStepKg={weightStepKg}
+            weightMode={weightMode}
+            canEdit={canEdit}
+            allowRunActions={canRun}
+            busy={busy}
+            pendingOpenSetId={canRun ? pendingOpenSetId : null}
+            onPendingOpenConsumed={onPendingOpenConsumed}
+            onConfirm={onSaveSet}
+            onAddWorking={onAddWorkingSet}
+            onAddWarmup={onAddWarmup}
+            onUnconfirm={onUnconfirm}
+            onDelete={onDeleteSet}
+            onChangeWeightMode={onChangeWeightMode}
+            onCompleteExercise={onCompleteExercise}
+          />
+        ) : (
+          <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+            Регистрация кардио будет доступна в следующем этапе.
+          </Text>
+        )}
       </View>
-
-      {sets.map((set) => {
-        const confirmed = set.status === 'CONFIRMED';
-        const draft = draftFor(set);
-        const isCurrent = nextSet?.id === set.id;
-        return (
-          <View
-            key={set.id}
-            style={[
-              styles.tableRow,
-              isCurrent && canEdit && !confirmed
-                ? { backgroundColor: palette.background, borderRadius: 8 }
-                : null,
-            ]}>
-            <Text style={[styles.colIndex, { color: palette.text }]}>
-              {set.setIndex}
-              {set.setType === 'WARMUP' ? ' р' : ''}
-            </Text>
-            {confirmed || !canEdit || !isCurrent ? (
-              <>
-                <Text style={[styles.colWeight, { color: confirmed ? palette.success : palette.text }]}>
-                  {confirmed
-                    ? (set.actualWeightKg ?? '—')
-                    : set.weightOrigin === 'FROM_PLAN' || set.weightOrigin === 'FROM_PREVIOUS'
-                      ? `${set.actualWeightKg ?? set.planWeightKg ?? '—'}*`
-                      : (set.actualWeightKg ?? set.planWeightKg ?? '—')}
-                </Text>
-                <Text style={[styles.colReps, { color: confirmed ? palette.success : palette.text }]}>
-                  {confirmed
-                    ? (set.actualReps ?? '—')
-                    : set.repsOrigin === 'FROM_PLAN' || set.repsOrigin === 'FROM_PREVIOUS'
-                      ? `${set.actualReps ?? set.planMinReps ?? '—'}*`
-                      : (set.actualReps ?? set.planMinReps ?? '—')}
-                </Text>
-                <Text style={[styles.colDone, { color: confirmed ? palette.success : palette.textMuted }]}>
-                  {confirmed ? '✓' : '—'}
-                </Text>
-              </>
-            ) : (
-              <>
-                <View style={styles.colWeight}>
-                  <TextInput
-                    mode="outlined"
-                    dense
-                    label="Вес, кг"
-                    keyboardType="decimal-pad"
-                    value={draft.weight}
-                    onChangeText={(value) => updateDraft(set.id, { weight: value })}
-                    style={styles.input}
-                    accessibilityLabel={`Вес подхода ${set.setIndex}, килограммы`}
-                  />
-                  <Text variant="labelSmall" style={{ color: palette.textMuted }}>
-                    {weightHint}
-                    {set.weightOrigin === 'FROM_PLAN' ? ' · из плана' : ''}
-                  </Text>
-                </View>
-                <View style={styles.colReps}>
-                  <TextInput
-                    mode="outlined"
-                    dense
-                    label="Повторения"
-                    keyboardType="number-pad"
-                    value={draft.reps}
-                    onChangeText={(value) => updateDraft(set.id, { reps: value })}
-                    style={styles.input}
-                    accessibilityLabel={`Повторения подхода ${set.setIndex}`}
-                  />
-                </View>
-                <View style={styles.colDone}>
-                  <IconButton
-                    icon="check"
-                    mode="contained"
-                    containerColor={palette.primary}
-                    iconColor={palette.onPrimary}
-                    disabled={busy}
-                    accessibilityLabel="Подтвердить подход"
-                    onPress={() => onConfirm(set)}
-                  />
-                </View>
-              </>
-            )}
-          </View>
-        );
-      })}
-
-      <Text variant="labelSmall" style={{ color: palette.textMuted }}>
-        * предложенные значения из плана не считаются фактом до подтверждения.
-      </Text>
-
-      {canEdit ? (
-        <Button mode="outlined" disabled={busy} onPress={onAddWorkingSet}>
-          Добавить подход
-        </Button>
-      ) : null}
-
-      {canEdit && item.status !== 'COMPLETED' ? (
-        <Button mode="outlined" disabled={busy} onPress={onCompleteExercise}>
-          Завершить упражнение
-        </Button>
-      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  content: { padding: 16, gap: 14, paddingBottom: 48 },
-  headerBlock: { gap: 4 },
-  metaCard: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 4 },
+  content: { padding: 16, gap: 12 },
+  headerBlock: { gap: 6 },
+  headerTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  progressTrack: { height: 4, borderRadius: 2, overflow: 'hidden' },
+  progressFill: { height: 4 },
   emptyState: { borderWidth: 1, borderRadius: 12, padding: 16, gap: 10 },
-  activeCard: { borderWidth: 2, borderRadius: 12, padding: 14, gap: 10 },
-  listBlock: { gap: 8 },
-  compactCard: {
-    borderWidth: 1,
+  activeCard: {
+    borderWidth: 2,
     borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    minHeight: 56,
     flexDirection: 'row',
+    overflow: 'hidden',
+  },
+  activeStrip: { width: 4 },
+  activeBody: { flex: 1, gap: 8, padding: 14 },
+  activeHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  listBlock: { gap: 8 },
+  sectionHeader: {
     alignItems: 'center',
-    gap: 8,
-  },
-  compactText: { flex: 1, gap: 2 },
-  tableHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4 },
-  tableRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 6,
-    paddingVertical: 6,
-    paddingHorizontal: 4,
+    justifyContent: 'space-between',
   },
-  colIndex: { width: 48 },
-  colWeight: { flex: 1.2 },
-  colReps: { flex: 1 },
-  colDone: { width: 56, alignItems: 'center', justifyContent: 'center' },
-  input: { backgroundColor: 'transparent' },
+  completedHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    minHeight: 44,
+  },
   footerActions: { gap: 8, marginTop: 4 },
+  timerDock: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
 });

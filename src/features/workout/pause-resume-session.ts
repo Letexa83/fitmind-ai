@@ -7,6 +7,7 @@ import {
 import { appendWorkoutSessionEvent } from '@/database/repositories/workout-session-events-repository';
 import { assertWorkoutSessionTransition } from '@/domain/workout/lifecycle';
 import type { WorkoutSession } from '@/domain/workout/schemas';
+import { pauseRestTimer } from '@/features/workout/rest-timer';
 import { createId } from '@/utils/id';
 import { nowIsoUtc } from '@/utils/datetime';
 
@@ -38,6 +39,8 @@ export async function pauseWorkoutSession(
       createdAt: now,
     });
   });
+  // Пауза тренировки приостанавливает таймер отдыха (не сбрасывает).
+  await pauseRestTimer(db, sessionId, now);
   return updated;
 }
 

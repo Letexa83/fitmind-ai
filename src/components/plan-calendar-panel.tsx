@@ -1,16 +1,26 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, AppState, Pressable, StyleSheet, View } from 'react-native';
 import { Button, IconButton, Menu, SegmentedButtons, Text } from 'react-native-paper';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 
 import { FloatingScheduleDialog } from '@/components/schedule-dialogs';
-import { ScheduledWorkoutCard } from '@/components/scheduled-workout-card';
 import { useScheduleActions } from '@/components/schedule-action-host';
+import { TodayWorkoutCard, type TodayWorkoutCardHandlers } from '@/components/today-workout-card';
 import { listPlanningCyclesByProgram } from '@/database/repositories/planning-cycles-repository';
 import { getActiveProgram, listPrograms } from '@/database/repositories/programs-repository';
+import { findOpenWorkoutSession } from '@/database/repositories/workout-sessions-repository';
 import type { PlanningCycle } from '@/domain/planning/schemas';
 import type { Program } from '@/domain/programs/schemas';
+import { WORKOUT_SESSION_STATUS_LABEL } from '@/domain/workout/constants';
+import type { WorkoutSession } from '@/domain/workout/schemas';
+import {
+  buildCalendarWorkoutEntries,
+  entriesForLocalDate,
+  userStatusesForDayIndicator,
+  type CalendarEntryKindFilter,
+  type CalendarWorkoutEntry,
+} from '@/features/calendar/load-calendar-entries';
 import { runScheduleMaintenance } from '@/features/schedule/maintain-schedule';
 import {
   addLocalDays,
@@ -24,28 +34,35 @@ import {
   weekdayShortLabel,
 } from '@/features/schedule/local-dates';
 import {
-  loadScheduledWorkoutViews,
-  type ScheduledWorkoutView,
-} from '@/features/schedule/load-workout-views';
-import {
   countWorkoutsOnDate,
   peekFloatingQueue,
   scheduleFloatingWorkout,
   type FloatingQueuePreview,
 } from '@/features/schedule/schedule-floating';
-import { primaryScheduleMark } from '@/features/schedule/status-mark';
+import { primaryDayActivityMark } from '@/features/schedule/status-mark';
+import { formatCyclePeriodShort } from '@/features/planning/cycle-label';
+import { promptCompleteWorkoutSession } from '@/features/workout/complete-session-prompt';
+import { openOrStartScheduledWorkout } from '@/features/workout/open-or-start-scheduled';
+import { pauseWorkoutSession, resumeWorkoutSession } from '@/features/workout/pause-resume-session';
+import { reopenWorkoutSession } from '@/features/workout/reopen-session';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import { useAppStore } from '@/stores/app-store';
-import { formatCyclePeriodShort } from '@/features/planning/cycle-label';
 import { useCalendarUiStore } from '@/stores/calendar-ui-store';
 import { errorMessage } from '@/utils/error-message';
 import { formatDisplayDateWithWeekday } from '@/utils/display-date';
 import { toLocalDateString } from '@/utils/datetime';
+import { appHref } from '@/utils/route-params';
 
 type CalendarMode = 'week' | 'month';
 
 type PlanCalendarPanelProps = {
   showExcluded?: boolean;
+};
+
+const ENTRY_KIND_LABEL: Record<CalendarEntryKindFilter, string> = {
+  all: 'Все тренировки',
+  scheduled: 'По программе',
+  free: 'Свободные',
 };
 
 export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelProps) {
@@ -62,7 +79,8 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
   const [activeProgram, setActiveProgram] = useState<Program | null>(null);
   const [programs, setPrograms] = useState<Program[]>([]);
   const [cycles, setCycles] = useState<PlanningCycle[]>([]);
-  const [workouts, setWorkouts] = useState<ScheduledWorkoutView[]>([]);
+  const [entries, setEntries] = useState<CalendarWorkoutEntry[]>([]);
+  const [openSession, setOpenSession] = useState<WorkoutSession | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [queue, setQueue] = useState<FloatingQueuePreview | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -71,6 +89,8 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
   const [conflictCount, setConflictCount] = useState(0);
   const [programMenuOpen, setProgramMenuOpen] = useState(false);
   const [cycleMenuOpen, setCycleMenuOpen] = useState(false);
+  const [kindMenuOpen, setKindMenuOpen] = useState(false);
+  const [startBusy, setStartBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     let warning: string | null = null;
@@ -81,12 +101,14 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
     }
     try {
       const currentFilter = useCalendarUiStore.getState().filter;
-      const [active, allPrograms] = await Promise.all([
+      const [active, allPrograms, open] = await Promise.all([
         getActiveProgram(db),
         listPrograms(db, { includeArchived: false }),
+        findOpenWorkoutSession(db),
       ]);
       setActiveProgram(active);
       setPrograms(allPrograms);
+      setOpenSession(open);
       setQueue(active?.scheduleMode === 'floating' ? await peekFloatingQueue(db) : null);
 
       if (currentFilter.programId) {
@@ -105,13 +127,14 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
         setMessage(warning);
         return;
       }
-      setWorkouts(
-        await loadScheduledWorkoutViews(db, {
+      setEntries(
+        await buildCalendarWorkoutEntries(db, {
           queryMode: showExcluded ? 'ALL' : 'WORKING',
           fromLocalDate: start,
           toLocalDate: end,
-          programId: currentFilter.programId ?? undefined,
-          planningCycleId: currentFilter.planningCycleId ?? undefined,
+          programId: currentFilter.programId,
+          planningCycleId: currentFilter.planningCycleId,
+          entryKind: currentFilter.entryKind,
         }),
       );
       setMessage(warning);
@@ -149,7 +172,7 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
     mode === 'week'
       ? listWeekLocalDates(anchor, weekStartsOn)
       : listMonthGridLocalDates(anchor, weekStartsOn);
-  const selectedWorkouts = workouts.filter((view) => view.workout.localDate === selected);
+  const selectedEntries = entriesForLocalDate(entries, selected);
   const today = toLocalDateString();
   const monthLabel = localDateToDate(startOfMonth(anchor)).toLocaleDateString('ru-RU', {
     month: 'long',
@@ -163,13 +186,147 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
   const filterCycle = cycles.find((cycle) => cycle.id === filter.planningCycleId) ?? null;
   const filterLabel = filter.planningCycleId
     ? `${filterProgram?.name ?? 'Программа'} · ${
-        filterCycle
-          ? formatCyclePeriodShort(filterCycle)
-          : 'цикл'
+        filterCycle ? formatCyclePeriodShort(filterCycle) : 'цикл'
       }`
     : filter.programId
       ? (filterProgram?.name ?? 'Программа')
       : 'Все программы';
+
+  const goToSession = useCallback((sessionId: string) => {
+    router.push(appHref(`/workout/${sessionId}`));
+  }, []);
+
+  const confirmReopen = useCallback(
+    (session: WorkoutSession) => {
+      Alert.alert('Возобновить тренировку?', 'Все ранее записанные результаты будут сохранены.', [
+        { text: 'Отмена', style: 'cancel' },
+        {
+          text: 'Возобновить',
+          onPress: () => {
+            void (async () => {
+              setStartBusy(true);
+              try {
+                const result = await reopenWorkoutSession(db, session.id);
+                if (result.kind === 'blocked_other_open') {
+                  Alert.alert(
+                    'Сейчас выполняется другая тренировка',
+                    `«${result.openSession.title}» (${WORKOUT_SESSION_STATUS_LABEL[result.openSession.status]}). Сначала продолжите или завершите её.`,
+                    [
+                      { text: 'Отмена', style: 'cancel' },
+                      {
+                        text: 'К текущей',
+                        onPress: () => goToSession(result.openSession.id),
+                      },
+                    ],
+                  );
+                  return;
+                }
+                goToSession(result.session.id);
+                await refresh();
+              } catch (error) {
+                setMessage(errorMessage(error));
+              } finally {
+                setStartBusy(false);
+              }
+            })();
+          },
+        },
+      ]);
+    },
+    [db, goToSession, refresh],
+  );
+
+  const startScheduled = useCallback(
+    async (scheduledWorkoutId: string) => {
+      setStartBusy(true);
+      setMessage(null);
+      try {
+        const result = await openOrStartScheduledWorkout(db, scheduledWorkoutId);
+        if (result.blockedOpenSession) {
+          Alert.alert(
+            'Сейчас выполняется другая тренировка',
+            `«${result.blockedOpenSession.title}». Сначала продолжите или завершите её.`,
+            [
+              { text: 'Отмена', style: 'cancel' },
+              {
+                text: 'К текущей',
+                onPress: () => goToSession(result.blockedOpenSession!.id),
+              },
+            ],
+          );
+          return;
+        }
+        goToSession(result.session.id);
+        await refresh();
+      } catch (error) {
+        setMessage(errorMessage(error));
+      } finally {
+        setStartBusy(false);
+      }
+    },
+    [db, goToSession, refresh],
+  );
+
+  const handlePause = useCallback(
+    async (sessionId: string) => {
+      setStartBusy(true);
+      try {
+        await pauseWorkoutSession(db, sessionId);
+        await refresh();
+      } catch (error) {
+        setMessage(errorMessage(error));
+      } finally {
+        setStartBusy(false);
+      }
+    },
+    [db, refresh],
+  );
+
+  const handleResumeExecution = useCallback(
+    async (sessionId: string) => {
+      setStartBusy(true);
+      try {
+        await resumeWorkoutSession(db, sessionId);
+        goToSession(sessionId);
+        await refresh();
+      } catch (error) {
+        setMessage(errorMessage(error));
+      } finally {
+        setStartBusy(false);
+      }
+    },
+    [db, goToSession, refresh],
+  );
+
+  const handleComplete = useCallback(
+    async (sessionId: string) => {
+      await promptCompleteWorkoutSession(db, {
+        sessionId,
+        onAfterComplete: () => refresh(),
+        onAddExercise: () => {
+          goToSession(sessionId);
+        },
+      });
+    },
+    [db, goToSession, refresh],
+  );
+
+  const cardHandlers: TodayWorkoutCardHandlers = {
+    onStartScheduled: (scheduledWorkoutId) => {
+      void startScheduled(scheduledWorkoutId);
+    },
+    onOpenSession: goToSession,
+    onReopenSession: confirmReopen,
+    onPauseSession: (sessionId) => {
+      void handlePause(sessionId);
+    },
+    onResumeExecution: (sessionId) => {
+      void handleResumeExecution(sessionId);
+    },
+    onCompleteSession: (sessionId) => {
+      void handleComplete(sessionId);
+    },
+  };
 
   async function openFloatingSchedule() {
     setScheduleError(null);
@@ -198,20 +355,57 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
     }
   }
 
+  const hasActiveFilter =
+    Boolean(filter.programId) ||
+    Boolean(filter.planningCycleId) ||
+    filter.entryKind !== 'all';
+
   return (
     <View style={styles.block}>
       <View style={styles.filterRow}>
         <Menu
+          visible={kindMenuOpen}
+          onDismiss={() => setKindMenuOpen(false)}
+          anchor={
+            <Button compact mode="outlined" onPress={() => setKindMenuOpen(true)}>
+              {ENTRY_KIND_LABEL[filter.entryKind]}
+            </Button>
+          }>
+          {(Object.keys(ENTRY_KIND_LABEL) as CalendarEntryKindFilter[]).map((kind) => (
+            <Menu.Item
+              key={kind}
+              onPress={() => {
+                if (kind === 'free') {
+                  setFilter({
+                    entryKind: kind,
+                    programId: null,
+                    planningCycleId: null,
+                  });
+                } else {
+                  setFilter({ entryKind: kind });
+                }
+                setKindMenuOpen(false);
+                void refresh();
+              }}
+              title={ENTRY_KIND_LABEL[kind]}
+            />
+          ))}
+        </Menu>
+        <Menu
           visible={programMenuOpen}
           onDismiss={() => setProgramMenuOpen(false)}
           anchor={
-            <Button compact mode="outlined" onPress={() => setProgramMenuOpen(true)}>
+            <Button
+              compact
+              mode="outlined"
+              disabled={filter.entryKind === 'free'}
+              onPress={() => setProgramMenuOpen(true)}>
               {filterLabel}
             </Button>
           }>
           <Menu.Item
             onPress={() => {
-              clearFilter();
+              setFilter({ programId: null, planningCycleId: null });
               setProgramMenuOpen(false);
               void refresh();
             }}
@@ -221,7 +415,11 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
             <Menu.Item
               key={program.id}
               onPress={() => {
-                setFilter({ programId: program.id, planningCycleId: null });
+                setFilter({
+                  programId: program.id,
+                  planningCycleId: null,
+                  entryKind: filter.entryKind === 'free' ? 'all' : filter.entryKind,
+                });
                 setProgramMenuOpen(false);
                 void refresh();
               }}
@@ -261,7 +459,7 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
             ))}
           </Menu>
         ) : null}
-        {filter.programId || filter.planningCycleId ? (
+        {hasActiveFilter ? (
           <IconButton
             accessibilityLabel="Сбросить фильтр"
             icon="filter-off-outline"
@@ -289,17 +487,22 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
           icon="chevron-left"
           iconColor={palette.text}
           onPress={() =>
-            setAnchor((value) => (mode === 'week' ? addLocalDays(value, -7) : addLocalMonths(value, -1)))
+            setAnchor((value) =>
+              mode === 'week' ? addLocalDays(value, -7) : addLocalMonths(value, -1),
+            )
           }
         />
         <View style={styles.period}>
           <Text variant="titleSmall" style={{ color: palette.text, textAlign: 'center' }}>
             {mode === 'month' ? monthLabel : weekLabel}
           </Text>
-          <Button compact mode="text" onPress={() => {
-            setAnchor(today);
-            setSelected(today);
-          }}>
+          <Button
+            compact
+            mode="text"
+            onPress={() => {
+              setAnchor(today);
+              setSelected(today);
+            }}>
             Сегодня
           </Button>
         </View>
@@ -308,7 +511,9 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
           icon="chevron-right"
           iconColor={palette.text}
           onPress={() =>
-            setAnchor((value) => (mode === 'week' ? addLocalDays(value, 7) : addLocalMonths(value, 1)))
+            setAnchor((value) =>
+              mode === 'week' ? addLocalDays(value, 7) : addLocalMonths(value, 1),
+            )
           }
         />
       </View>
@@ -329,8 +534,8 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
       ) : null}
       <View style={mode === 'week' ? styles.week : styles.monthGrid}>
         {dates.map((date) => {
-          const dayWorkouts = workouts.filter((view) => view.workout.localDate === date);
-          const mark = primaryScheduleMark(dayWorkouts.map((view) => view.workout));
+          const dayEntries = entriesForLocalDate(entries, date);
+          const mark = primaryDayActivityMark(userStatusesForDayIndicator(dayEntries));
           const label = mark?.shortLabel ?? 'Нет';
           const color = mark?.color ?? palette.textMuted;
           const selectedDay = date === selected;
@@ -358,7 +563,10 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
                 {Number(date.slice(8))}
               </Text>
               <View
-                style={[styles.dot, { backgroundColor: mark ? color : 'transparent', borderColor: color }]}
+                style={[
+                  styles.dot,
+                  { backgroundColor: mark ? color : 'transparent', borderColor: color },
+                ]}
               />
               {mode === 'week' ? (
                 <Text variant="labelSmall" style={{ color, fontSize: 10 }}>
@@ -372,13 +580,21 @@ export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelPro
       <Text variant="titleMedium" style={{ color: palette.text }}>
         {formatDisplayDateWithWeekday(selected)}
       </Text>
-      {selectedWorkouts.length === 0 ? (
+      {selectedEntries.length === 0 ? (
         <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
           На этот день тренировок нет.
         </Text>
       ) : (
-        selectedWorkouts.map((view) => (
-          <ScheduledWorkoutCard key={view.workout.id} view={view} actions={actions} showOriginalDate />
+        selectedEntries.map((entry) => (
+          <TodayWorkoutCard
+            key={entry.key}
+            entry={entry}
+            actions={actions}
+            handlers={cardHandlers}
+            hasOpenSession={Boolean(openSession)}
+            openSessionId={openSession?.id ?? null}
+            startBusy={startBusy}
+          />
         ))
       )}
       {activeProgram?.scheduleMode === 'floating' ? (

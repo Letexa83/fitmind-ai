@@ -57,10 +57,14 @@ export default function SettingsScreen() {
   const setProfile = useAppStore((state) => state.setProfile);
   const resetDraft = useOnboardingStore((state) => state.resetDraft);
   const [restText, setRestText] = useState(String(settings.defaultRestSeconds));
+  const [warmupRestText, setWarmupRestText] = useState(
+    String(settings.defaultWarmupRestSeconds),
+  );
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [deletingProfile, setDeletingProfile] = useState(false);
 
   const restTextRef = useRef(restText);
+  const warmupRestTextRef = useRef(warmupRestText);
   const skipFlushOnLeaveRef = useRef(false);
   const [queue] = useState(() =>
     createPersistSettingsQueue({
@@ -78,6 +82,10 @@ export default function SettingsScreen() {
   useEffect(() => {
     restTextRef.current = restText;
   }, [restText]);
+
+  useEffect(() => {
+    warmupRestTextRef.current = warmupRestText;
+  }, [warmupRestText]);
 
   useEffect(() => {
     queue.syncFromStore();
@@ -103,9 +111,11 @@ export default function SettingsScreen() {
     async (options?: { revertInvalid?: boolean; showMessage?: boolean }) => {
       const currentSettings = queue.getLatest();
       const seconds = parseRestSeconds(restTextRef.current);
+      const warmupSeconds = parseRestSeconds(warmupRestTextRef.current);
 
-      if (seconds === null) {
+      if (seconds === null || warmupSeconds === null) {
         setRestText(String(currentSettings.defaultRestSeconds));
+        setWarmupRestText(String(currentSettings.defaultWarmupRestSeconds));
         if (options?.revertInvalid) {
           setFeedback({
             kind: 'error',
@@ -115,12 +125,20 @@ export default function SettingsScreen() {
         return currentSettings;
       }
 
-      if (seconds === currentSettings.defaultRestSeconds) {
-        setRestText(String(seconds));
+      const patch: SettingsPatch = {};
+      if (seconds !== currentSettings.defaultRestSeconds) {
+        patch.defaultRestSeconds = seconds;
+      }
+      if (warmupSeconds !== currentSettings.defaultWarmupRestSeconds) {
+        patch.defaultWarmupRestSeconds = warmupSeconds;
+      }
+      setRestText(String(seconds));
+      setWarmupRestText(String(warmupSeconds));
+      if (Object.keys(patch).length === 0) {
         return currentSettings;
       }
 
-      await persistPatch({ defaultRestSeconds: seconds }, options?.showMessage ?? true);
+      await persistPatch(patch, options?.showMessage ?? true);
       return queue.getLatest();
     },
     [persistPatch, queue],
@@ -236,6 +254,149 @@ export default function SettingsScreen() {
       <Divider />
 
       <Text variant="titleMedium" style={{ color: palette.text }}>
+        Тренировки
+      </Text>
+      <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+        Настройки удобства проведения. Не являются рекомендациями по нагрузке.
+      </Text>
+      <Text variant="titleSmall" style={{ color: palette.text }}>
+        Таймер отдыха
+      </Text>
+      <List.Item
+        title="Автозапуск после подтверждения подхода"
+        titleStyle={{ color: palette.text }}
+        right={() => (
+          <Switch
+            value={settings.autoStartRestTimer}
+            onValueChange={(value) => {
+              void persistPatch({ autoStartRestTimer: value });
+            }}
+          />
+        )}
+      />
+      <List.Item
+        title="После последнего планового подхода"
+        description="Только для ровно последнего планового. Дополнительные подходы всегда получают отдых при включённом автозапуске"
+        titleStyle={{ color: palette.text }}
+        descriptionStyle={{ color: palette.textMuted }}
+        right={() => (
+          <Switch
+            value={settings.autoStartRestAfterLastPlanned}
+            onValueChange={(value) => {
+              void persistPatch({ autoStartRestAfterLastPlanned: value });
+            }}
+          />
+        )}
+      />
+      <TextInput
+        mode="outlined"
+        label="Отдых после рабочего, сек"
+        value={restText}
+        keyboardType="number-pad"
+        returnKeyType="done"
+        blurOnSubmit
+        onChangeText={(value) => setRestText(value.replace(/\D/g, ''))}
+        onBlur={() => {
+          void flushRestSeconds({ revertInvalid: true });
+        }}
+        onSubmitEditing={() => {
+          void flushRestSeconds({ revertInvalid: true });
+        }}
+        outlineColor={palette.border}
+        activeOutlineColor={palette.primary}
+        textColor={palette.text}
+        style={{ backgroundColor: palette.card }}
+      />
+      <TextInput
+        mode="outlined"
+        label="Отдых после разминки, сек"
+        value={warmupRestText}
+        keyboardType="number-pad"
+        returnKeyType="done"
+        blurOnSubmit
+        onChangeText={(value) => setWarmupRestText(value.replace(/\D/g, ''))}
+        onBlur={() => {
+          void flushRestSeconds({ revertInvalid: true });
+        }}
+        onSubmitEditing={() => {
+          void flushRestSeconds({ revertInvalid: true });
+        }}
+        outlineColor={palette.border}
+        activeOutlineColor={palette.primary}
+        textColor={palette.text}
+        style={{ backgroundColor: palette.card }}
+      />
+      <List.Item
+        title="Звуковой сигнал окончания"
+        titleStyle={{ color: palette.text }}
+        right={() => (
+          <Switch
+            value={settings.soundEnabled}
+            onValueChange={(value) => {
+              void persistPatch({ soundEnabled: value });
+            }}
+          />
+        )}
+      />
+      <List.Item
+        title="Вибрация"
+        titleStyle={{ color: palette.text }}
+        right={() => (
+          <Switch
+            value={settings.vibrationEnabled}
+            onValueChange={(value) => {
+              void persistPatch({ vibrationEnabled: value });
+            }}
+          />
+        )}
+      />
+      <List.Item
+        title="Предлагать прошлые результаты"
+        titleStyle={{ color: palette.text }}
+        right={() => (
+          <Switch
+            value={settings.suggestPreviousResultsEnabled}
+            onValueChange={(value) => {
+              void persistPatch({ suggestPreviousResultsEnabled: value });
+            }}
+          />
+        )}
+      />
+      <List.Item
+        title="Не гасить экран на тренировке"
+        description="Только пока открыт экран тренировки"
+        titleStyle={{ color: palette.text }}
+        descriptionStyle={{ color: palette.textMuted }}
+        right={() => (
+          <Switch
+            value={settings.keepAwakeDuringWorkout}
+            onValueChange={(value) => {
+              void persistPatch({ keepAwakeDuringWorkout: value });
+            }}
+          />
+        )}
+      />
+      <TextInput
+        mode="outlined"
+        label="Шаг веса гантелей, кг"
+        value={String(settings.defaultDumbbellWeightStepKg)}
+        keyboardType="decimal-pad"
+        onChangeText={(value) => {
+          const normalized = value.replace(',', '.');
+          const parsed = Number.parseFloat(normalized);
+          if (Number.isFinite(parsed) && parsed > 0 && parsed <= 50) {
+            void persistPatch({ defaultDumbbellWeightStepKg: parsed }, false);
+          }
+        }}
+        outlineColor={palette.border}
+        activeOutlineColor={palette.primary}
+        textColor={palette.text}
+        style={{ backgroundColor: palette.card }}
+      />
+
+      <Divider />
+
+      <Text variant="titleMedium" style={{ color: palette.text }}>
         Интерфейс и приложение
       </Text>
 
@@ -266,66 +427,6 @@ export default function SettingsScreen() {
           { value: 'monday', label: 'Понедельник' },
           { value: 'sunday', label: 'Воскресенье' },
         ]}
-      />
-
-      <TextInput
-        mode="outlined"
-        label="Отдых по умолчанию, сек"
-        value={restText}
-        keyboardType="number-pad"
-        returnKeyType="done"
-        blurOnSubmit
-        onChangeText={(value) => setRestText(value.replace(/\D/g, ''))}
-        onBlur={() => {
-          void flushRestSeconds({ revertInvalid: true });
-        }}
-        onSubmitEditing={() => {
-          void flushRestSeconds({ revertInvalid: true });
-        }}
-        outlineColor={palette.border}
-        activeOutlineColor={palette.primary}
-        textColor={palette.text}
-        style={{ backgroundColor: palette.card }}
-      />
-      <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-        От 15 до 600 секунд. Сохраняется при выходе из настроек.
-      </Text>
-
-      <List.Item
-        title="Вибрация"
-        titleStyle={{ color: palette.text }}
-        right={() => (
-          <Switch
-            value={settings.vibrationEnabled}
-            onValueChange={(value) => {
-              void persistPatch({ vibrationEnabled: value });
-            }}
-          />
-        )}
-      />
-      <List.Item
-        title="Звуковые уведомления"
-        titleStyle={{ color: palette.text }}
-        right={() => (
-          <Switch
-            value={settings.soundEnabled}
-            onValueChange={(value) => {
-              void persistPatch({ soundEnabled: value });
-            }}
-          />
-        )}
-      />
-      <List.Item
-        title="Не гасить экран на тренировке"
-        titleStyle={{ color: palette.text }}
-        right={() => (
-          <Switch
-            value={settings.keepAwakeDuringWorkout}
-            onValueChange={(value) => {
-              void persistPatch({ keepAwakeDuringWorkout: value });
-            }}
-          />
-        )}
       />
 
       <Divider />

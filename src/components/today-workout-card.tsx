@@ -6,6 +6,7 @@ import { isReopenableWorkoutSessionStatus } from '@/domain/workout/lifecycle';
 import type { WorkoutSession } from '@/domain/workout/schemas';
 import type { ScheduledWorkoutView } from '@/features/schedule/load-workout-views';
 import type { TodayWorkoutEntry } from '@/features/today/today-workout-entries';
+import { formatDisplayDateWithWeekday } from '@/utils/display-date';
 import { appHref } from '@/utils/route-params';
 
 type ScheduleActions = {
@@ -311,10 +312,14 @@ function FreeTodayCard(props: {
     }
   }
 
+  const subtitle = entry.linkedPlanDate
+    ? `Факт · план на ${formatDisplayDateWithWeekday(entry.linkedPlanDate)}`
+    : 'Вне программы';
+
   return (
     <WorkoutCard
       title={session.title}
-      subtitle={null}
+      subtitle={subtitle}
       userStatus={userStatus}
       metrics={metrics}
       onPress={onCardPress}

@@ -63,7 +63,7 @@ export const WORKOUT_STATUS_ICON: Record<UserFacingWorkoutStatus, string> = {
   MISSED: 'calendar-remove',
 };
 
-/** Порядок карточек на «Сегодня» (меньше — выше). COMPLETED — в отдельном блоке. */
+/** Порядок карточек на «Сегодня» (меньше — выше). Закрытые — в отдельном блоке. */
 export const WORKOUT_STATUS_SORT_RANK: Record<UserFacingWorkoutStatus, number> = {
   IN_PROGRESS: 0,
   PAUSED: 1,

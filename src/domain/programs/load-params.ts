@@ -12,7 +12,12 @@ export const strengthPlanParamsSchema = z
     minReps: z.number().int().min(1).max(200),
     maxReps: z.number().int().min(1).max(200),
     weightKg: z.number().min(0).max(1000).nullable(),
+    /** Отдых после рабочего; null = как в программе / общих. */
     restSeconds: z.number().int().min(0).max(3600).nullable(),
+    /** Отдых после разминки; null = наследовать. */
+    warmupRestSeconds: z.number().int().min(0).max(3600).nullable().optional(),
+    /** null/undefined = наследовать автозапуск. */
+    autoStartRestTimer: z.boolean().nullable().optional(),
     targetRir: z.number().int().min(0).max(10).nullable(),
     dumbbellWeightMode: z.enum(DUMBBELL_WEIGHT_MODES).nullable(),
     notes: optionalNote,

@@ -12,7 +12,11 @@ export async function getActiveWorkoutItemPreference(
   db: SQLiteDatabase,
   sessionId: string,
 ): Promise<string | null> {
-  return getAppDataFlag(db, flagKey(sessionId));
+  const value = await getAppDataFlag(db, flagKey(sessionId));
+  if (!value || value.trim().length === 0) {
+    return null;
+  }
+  return value;
 }
 
 export async function setActiveWorkoutItemPreference(
@@ -22,4 +26,13 @@ export async function setActiveWorkoutItemPreference(
   now = nowIsoUtc(),
 ): Promise<void> {
   await setAppDataFlag(db, flagKey(sessionId), workoutItemId, now);
+}
+
+/** Сбрасывает раскрытую карточку (например, после завершения последнего упражнения). */
+export async function clearActiveWorkoutItemPreference(
+  db: SQLiteDatabase,
+  sessionId: string,
+  now = nowIsoUtc(),
+): Promise<void> {
+  await setAppDataFlag(db, flagKey(sessionId), '', now);
 }

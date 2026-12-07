@@ -7,6 +7,7 @@ import {
   PROGRAM_VERSION_SOURCES,
   PROGRAM_VERSION_STATUSES,
 } from '@/domain/programs/constants';
+import { restPolicySchema } from '@/domain/workout/rest-policy';
 
 const optionalText = (max: number) => z.string().trim().max(max).nullable();
 const localDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -40,6 +41,8 @@ export const programVersionSchema = z.object({
   source: z.enum(PROGRAM_VERSION_SOURCES),
   comment: optionalText(2000),
   changeReason: optionalText(500),
+  /** null = полностью наследовать общие настройки приложения. */
+  restPolicy: restPolicySchema.nullable().default(null),
   createdAt: z.string().min(1),
   publishedAt: z.string().min(1).nullable(),
 });

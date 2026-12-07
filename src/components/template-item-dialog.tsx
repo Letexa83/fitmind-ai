@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { Button, Dialog, Portal, Text } from 'react-native-paper';
+import { Button, Dialog, Portal, SegmentedButtons, Text } from 'react-native-paper';
 import { useSQLiteContext } from 'expo-sqlite';
 
 import { FormField } from '@/components/form-field';
@@ -293,6 +293,44 @@ function ParamFields({
         onChangeText={(weightKg) => onChange({ ...form, weightKg })}
         keyboardType="decimal"
         helperText="Можно оставить пустым."
+      />
+      <Text variant="labelLarge">Отдых (как в программе, если пусто)</Text>
+      <FormField
+        label="После рабочего, сек"
+        value={form.restSeconds}
+        onChangeText={(restSeconds) =>
+          onChange({ ...form, restSeconds: restSeconds.replace(/\D/g, '') })
+        }
+        keyboardType="numeric"
+        helperText={
+          exercise.recommendedRestSeconds !== null
+            ? `Справочник: ${exercise.recommendedRestSeconds} с`
+            : 'Пусто = настройки программы'
+        }
+      />
+      <FormField
+        label="После разминки, сек"
+        value={form.warmupRestSeconds}
+        onChangeText={(warmupRestSeconds) =>
+          onChange({ ...form, warmupRestSeconds: warmupRestSeconds.replace(/\D/g, '') })
+        }
+        keyboardType="numeric"
+        helperText="Пусто = настройки программы"
+      />
+      <Text variant="labelLarge">Автозапуск таймера</Text>
+      <SegmentedButtons
+        value={form.autoStartRest}
+        onValueChange={(autoStartRest) =>
+          onChange({
+            ...form,
+            autoStartRest: autoStartRest as PlanParamForm['autoStartRest'],
+          })
+        }
+        buttons={[
+          { value: 'inherit', label: 'Как в программе' },
+          { value: 'on', label: 'Вкл.' },
+          { value: 'off', label: 'Выкл.' },
+        ]}
       />
     </View>
   );

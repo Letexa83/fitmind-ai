@@ -132,3 +132,27 @@ export async function cancelActiveRestTimerForSession(
   await upsertRestTimer(db, cancelled);
   return cancelled;
 }
+
+/**
+ * Снимает ссылку rest_timers → strength_sets перед удалением подхода.
+ * Нужно для COMPLETED/CANCELLED таймеров: ON DELETE RESTRICT иначе блокирует DELETE.
+ * Активный таймер по этому подходу отменяется.
+ */
+export async function detachRestTimersFromStrengthSet(
+  db: SQLiteDatabase,
+  strengthSetId: string,
+): Promise<void> {
+  const now = nowIsoUtc();
+  await db.runAsync(
+    `UPDATE rest_timers
+     SET status = CASE
+           WHEN status IN ('RUNNING', 'PAUSED') THEN 'CANCELLED'
+           ELSE status
+         END,
+         strength_set_id = NULL,
+         updated_at = ?
+     WHERE strength_set_id = ?`,
+    now,
+    strengthSetId,
+  );
+}

@@ -11,6 +11,11 @@ export type PlanParamForm = {
   minReps: string;
   maxReps: string;
   weightKg: string;
+  /** Пусто = как в программе; иначе секунды. */
+  restSeconds: string;
+  warmupRestSeconds: string;
+  /** inherit | on | off */
+  autoStartRest: 'inherit' | 'on' | 'off';
   distanceMeters: string;
   poolLengthMeters: string;
   stroke: SwimStroke;
@@ -25,6 +30,9 @@ export function emptyPlanParamForm(exercise: Exercise): PlanParamForm {
     minReps: '8',
     maxReps: '12',
     weightKg: '',
+    restSeconds: '',
+    warmupRestSeconds: '',
+    autoStartRest: 'inherit',
     distanceMeters: exercise.loadKind === 'swimming' ? '500' : '5000',
     poolLengthMeters: '25',
     stroke: 'breaststroke',
@@ -42,6 +50,17 @@ export function planParamFormFromParams(params: PlanLoadParams): PlanParamForm {
       minReps: String(params.minReps),
       maxReps: String(params.maxReps),
       weightKg: params.weightKg === null ? '' : String(params.weightKg).replace('.', ','),
+      restSeconds: params.restSeconds !== null && params.restSeconds > 0 ? String(params.restSeconds) : '',
+      warmupRestSeconds:
+        params.warmupRestSeconds != null && params.warmupRestSeconds > 0
+          ? String(params.warmupRestSeconds)
+          : '',
+      autoStartRest:
+        params.autoStartRestTimer === true
+          ? 'on'
+          : params.autoStartRestTimer === false
+            ? 'off'
+            : 'inherit',
     };
   }
   if (params.kind === 'swimming') {
@@ -94,13 +113,33 @@ export function buildPlanParams(exercise: Exercise, form: PlanParamForm): PlanLo
     weightKg = parsed;
   }
 
+  const restText = form.restSeconds.trim();
+  let restSeconds: number | null = null;
+  if (restText.length > 0) {
+    restSeconds = parseRequiredInt(form.restSeconds, 'Отдых после рабочего', 15, 3600);
+  }
+
+  const warmupText = form.warmupRestSeconds.trim();
+  let warmupRestSeconds: number | null = null;
+  if (warmupText.length > 0) {
+    warmupRestSeconds = parseRequiredInt(
+      form.warmupRestSeconds,
+      'Отдых после разминки',
+      15,
+      3600,
+    );
+  }
+
   return planLoadParamsSchema.parse({
     kind: 'strength',
     sets: parseRequiredInt(form.sets, 'Подходы', 1, 30),
     minReps: parseRequiredInt(form.minReps, 'Повторения от', 1, 200),
     maxReps: parseRequiredInt(form.maxReps, 'Повторения до', 1, 200),
     weightKg,
-    restSeconds: exercise.recommendedRestSeconds,
+    restSeconds,
+    warmupRestSeconds,
+    autoStartRestTimer:
+      form.autoStartRest === 'inherit' ? null : form.autoStartRest === 'on',
     targetRir: null,
     dumbbellWeightMode: exercise.category === 'dumbbells' ? exercise.dumbbellWeightMode : null,
     notes: null,

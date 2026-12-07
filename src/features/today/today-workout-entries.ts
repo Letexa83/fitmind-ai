@@ -31,6 +31,8 @@ export type TodayWorkoutEntry =
       session: WorkoutSession;
       userStatus: UserFacingWorkoutStatus;
       metrics: SessionCardMetrics | null;
+      /** Если факт связан со слотом на другой дате — дата плана для подписи. */
+      linkedPlanDate?: string;
     };
 
 function entryUserStatus(entry: TodayWorkoutEntry): UserFacingWorkoutStatus {
@@ -68,22 +70,36 @@ export function sortTodayWorkoutEntries(
   });
 }
 
+/** Закрытые сессии/слоты — только визуально в сворачиваемом блоке «Сегодня». */
+const CLOSED_TODAY_STATUSES = new Set<UserFacingWorkoutStatus>([
+  'COMPLETED',
+  'PARTIALLY_COMPLETED',
+  'ABANDONED',
+  'CANCELLED',
+  'MISSED',
+]);
+
+export function isClosedTodayWorkoutStatus(status: UserFacingWorkoutStatus): boolean {
+  return CLOSED_TODAY_STATUSES.has(status);
+}
+
 export function partitionTodayWorkoutEntries(entries: readonly TodayWorkoutEntry[]): {
   main: TodayWorkoutEntry[];
-  completed: TodayWorkoutEntry[];
+  /** Завершённые и закрытые (визуально скрыты по умолчанию). */
+  closed: TodayWorkoutEntry[];
 } {
   const main: TodayWorkoutEntry[] = [];
-  const completed: TodayWorkoutEntry[] = [];
+  const closed: TodayWorkoutEntry[] = [];
   for (const entry of entries) {
-    if (entry.userStatus === 'COMPLETED') {
-      completed.push(entry);
+    if (isClosedTodayWorkoutStatus(entry.userStatus)) {
+      closed.push(entry);
     } else {
       main.push(entry);
     }
   }
   return {
     main: sortTodayWorkoutEntries(main),
-    completed: sortTodayWorkoutEntries(completed),
+    closed: sortTodayWorkoutEntries(closed),
   };
 }
 
@@ -133,10 +149,7 @@ export async function buildTodayWorkoutEntries(
     const userStatus = resolveUserFacingWorkoutStatus({
       sessionStatus: session.status,
     });
-    const metrics =
-      session.status === 'IN_PROGRESS' || session.status === 'PAUSED'
-        ? await loadSessionCardMetrics(db, session)
-        : null;
+    const metrics = await loadSessionCardMetrics(db, session);
     entries.push({
       kind: 'free',
       key: `free:${session.id}`,
