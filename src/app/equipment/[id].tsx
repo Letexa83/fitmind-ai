@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 import { Button, Text } from 'react-native-paper';
-import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -11,6 +11,10 @@ import { listEquipmentPhotos } from '@/database/repositories/equipment-photos-re
 import { getEquipment } from '@/database/repositories/equipment-repository';
 import type { Equipment } from '@/domain/equipment/schemas';
 import type { EquipmentPhoto } from '@/domain/media/schemas';
+import {
+  assessEquipmentDeletion,
+  deleteUnusedEquipment,
+} from '@/features/catalog/catalog-entity-delete';
 import {
   equipmentToDraft,
   saveEquipmentDraft,
@@ -24,8 +28,9 @@ export default function EquipmentDetailScreen() {
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
   const { palette } = useResolvedTheme();
-  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const params = useLocalSearchParams<{ id?: string | string[]; returnTo?: string | string[] }>();
   const equipmentId = oneParam(params.id);
+  const returnToBack = oneParam(params.returnTo) === 'back';
   const [existing, setExisting] = useState<Equipment | null>(null);
   const [draft, setDraft] = useState<EquipmentDraft | null>(null);
   const [photos, setPhotos] = useState<EquipmentPhoto[]>([]);
@@ -77,6 +82,55 @@ export default function EquipmentDetailScreen() {
     }
   }
 
+  function confirmDelete() {
+    if (!existing) {
+      return;
+    }
+    void (async () => {
+      try {
+        const assessment = await assessEquipmentDeletion(db, existing.id);
+        if (!assessment.canDelete) {
+          Alert.alert(
+            'Удаление недоступно',
+            `${assessment.reasons.join(' ')}\nМожно отправить тренажёр в архив.`,
+          );
+          return;
+        }
+        const linkHint =
+          assessment.exerciseLinkCount > 0
+            ? ` Связи с упражнениями (${assessment.exerciseLinkCount}) снимутся.`
+            : '';
+        Alert.alert(
+          'Удалить тренажёр?',
+          `«${existing.name}» будет удалён без восстановления.${linkHint}`,
+          [
+            { text: 'Отмена', style: 'cancel' },
+            {
+              text: 'Удалить',
+              style: 'destructive',
+              onPress: () => {
+                void (async () => {
+                  setBusy(true);
+                  setMessage(null);
+                  try {
+                    await deleteUnusedEquipment(db, existing.id);
+                    router.back();
+                  } catch (error) {
+                    setMessage(errorMessage(error));
+                  } finally {
+                    setBusy(false);
+                  }
+                })();
+              },
+            },
+          ],
+        );
+      } catch (error) {
+        setMessage(errorMessage(error));
+      }
+    })();
+  }
+
   return (
     <View style={[styles.screen, { backgroundColor: palette.background }]}>
       <Stack.Screen options={{ title: existing?.name ?? 'Тренажёр' }} />
@@ -104,9 +158,27 @@ export default function EquipmentDetailScreen() {
               {message}
             </Text>
           ) : null}
-          <Button mode="contained" loading={busy} disabled={busy} onPress={() => void save()}>
+          {returnToBack ? (
+            <Button mode="contained" onPress={() => router.back()}>
+              Готово
+            </Button>
+          ) : null}
+          <Button
+            mode={returnToBack ? 'outlined' : 'contained'}
+            loading={busy}
+            disabled={busy}
+            onPress={() => void save()}>
             Сохранить
           </Button>
+          {!returnToBack ? (
+            <Button
+              mode="outlined"
+              textColor={palette.error}
+              disabled={busy}
+              onPress={confirmDelete}>
+              Удалить тренажёр
+            </Button>
+          ) : null}
         </View>
       ) : null}
     </View>

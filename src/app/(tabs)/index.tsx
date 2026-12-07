@@ -356,6 +356,11 @@ export default function TodayScreen() {
             <Text variant="headlineSmall" style={{ color: palette.text }}>
               FitMind AI
             </Text>
+            {profile?.displayName ? (
+              <Text variant="titleMedium" style={{ color: palette.text }}>
+                {`Привет, ${profile.displayName}!`}
+              </Text>
+            ) : null}
             <Text
               variant="bodyMedium"
               style={{ color: palette.textMuted }}

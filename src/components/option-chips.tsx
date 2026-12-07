@@ -9,7 +9,7 @@ type Option = {
 };
 
 type OptionChipsProps = {
-  title: string;
+  title?: string;
   options: readonly Option[];
   selectedIds: readonly string[];
   onToggle: (id: string) => void;
@@ -27,9 +27,11 @@ export function OptionChips({
 
   return (
     <View style={styles.block}>
-      <Text variant="titleMedium" style={{ color: palette.text }}>
-        {title}
-      </Text>
+      {title ? (
+        <Text variant="titleMedium" style={{ color: palette.text }}>
+          {title}
+        </Text>
+      ) : null}
       {helperText ? (
         <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
           {helperText}

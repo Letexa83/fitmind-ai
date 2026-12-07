@@ -18,6 +18,7 @@ import {
   type TreadmillActualParams,
 } from '@/domain/workout/cardio-params';
 import type { CardioSession } from '@/domain/workout/schemas';
+import { CardioProgressRow } from '@/components/workout/cardio-progress-row';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 
 type CardioTreadmillPanelProps = {
@@ -220,6 +221,13 @@ export function CardioTreadmillPanel(props: CardioTreadmillPanelProps) {
           {planLabel}
         </Text>
       </View>
+
+      {treadmillActualParamsSchema.safeParse(JSON.parse(cardio.actualParamsJson)).success ? (
+        <CardioProgressRow
+          planParamsJson={planParamsJson}
+          actual={treadmillActualParamsSchema.parse(JSON.parse(cardio.actualParamsJson))}
+        />
+      ) : null}
 
       {previousLabel ? (
         <Text variant="bodySmall" style={{ color: palette.textMuted }}>

@@ -157,8 +157,8 @@ export default function SettingsScreen() {
 
   function confirmDeleteProfile() {
     Alert.alert(
-      'Удалить профиль?',
-      'Будут удалены профиль и записи веса. После этого снова откроется мастер первоначальной настройки. Тема и остальные настройки приложения сохранятся.',
+      'Сбросить профиль?',
+      'Будут удалены профиль, записи веса, программы, циклы, календарь и все фактические тренировки. Справочник упражнений и тренажёров будет полностью очищен (без автозагрузки). Каталог можно загрузить отдельно в «Настройки → Загрузить каталог». Настройки приложения (тема, отдых) сохранятся. Затем откроется мастер первоначальной настройки.',
       [
         { text: 'Отмена', style: 'cancel' },
         {
@@ -202,6 +202,11 @@ export default function SettingsScreen() {
       </Text>
       {profile ? (
         <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+          {profile.displayName ? (
+            <Text variant="titleSmall" style={{ color: palette.text }}>
+              {profile.displayName}
+            </Text>
+          ) : null}
           <Text variant="bodyLarge" style={{ color: palette.text }}>
             {`Возраст: ${profile.age}, рост: ${profile.heightCm} см, вес: ${formatWeightKg(profile.currentWeightKg)} кг`}
           </Text>
@@ -248,6 +253,14 @@ export default function SettingsScreen() {
         titleStyle={{ color: palette.text }}
         descriptionStyle={{ color: palette.textMuted }}
         onPress={() => router.push(appHref('/directories/reasons'))}
+        right={(props) => <List.Icon {...props} icon="chevron-right" color={palette.textMuted} />}
+      />
+      <List.Item
+        title="Загрузить каталог"
+        description="Импорт упражнений и тренажёров из встроенного списка"
+        titleStyle={{ color: palette.text }}
+        descriptionStyle={{ color: palette.textMuted }}
+        onPress={() => router.push(appHref('/settings/prepare-test-db'))}
         right={(props) => <List.Icon {...props} icon="chevron-right" color={palette.textMuted} />}
       />
 
@@ -456,8 +469,9 @@ export default function SettingsScreen() {
           Сброс профиля
         </Text>
         <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-          Удалит профиль и записи веса на этом телефоне. Мастер настройки откроется снова.
-          Упражнения, программы и календарь не затрагиваются.
+          Удалит профиль, вес, программы, календарь и факт тренировок. Справочник упражнений
+          и тренажёров будет полностью очищен. Каталог загрузите отдельно в меню
+          «Загрузить каталог». Настройки приложения сохранятся. Мастер настройки откроется снова.
         </Text>
         <Button
           mode="contained"
@@ -477,7 +491,7 @@ export default function SettingsScreen() {
         О приложении
       </Text>
       <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-        FitMind AI · версия 0.3.2 (итерация 3.3). Offline-first дневник тренировок.
+        FitMind AI · версия 0.3.3. Offline-first дневник тренировок.
       </Text>
 
       {feedback ? (

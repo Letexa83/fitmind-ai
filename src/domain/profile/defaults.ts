@@ -8,6 +8,7 @@ export type OnboardingDraft = Omit<ProfileDraft, 'currentWeightKg' | 'targetWeig
 /** Черновик формы из уже сохранённого профиля (редактор, не мастер). */
 export function profileToDraft(profile: UserProfile): OnboardingDraft {
   return {
+    displayName: profile.displayName,
     age: profile.age,
     heightCm: profile.heightCm,
     currentWeightKg: profile.currentWeightKg,
@@ -34,6 +35,7 @@ export function profileToDraft(profile: UserProfile): OnboardingDraft {
  */
 export function createStarterProfileDraft(): OnboardingDraft {
   return {
+    displayName: null,
     age: 45,
     heightCm: 200,
     currentWeightKg: null,

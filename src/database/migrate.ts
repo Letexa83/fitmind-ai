@@ -12,6 +12,8 @@ import { applyMigration009 } from './migrations/009_suggest_previous_results';
 import { applyMigration010 } from './migrations/010_rest_timer_hierarchy';
 import { applyMigration011 } from './migrations/011_treadmill_load_kind';
 import { applyMigration012 } from './migrations/012_photos_and_icon_key';
+import { applyMigration013 } from './migrations/013_equipment_catalog_key';
+import { applyMigration014 } from './migrations/014_user_display_name';
 import { seedStage3ReferenceData } from './seeds/stage3-seed';
 
 export type MigrationStep = {
@@ -81,6 +83,16 @@ export const MIGRATIONS: readonly MigrationStep[] = [
     version: 12,
     name: '012_photos_and_icon_key',
     apply: applyMigration012,
+  },
+  {
+    version: 13,
+    name: '013_equipment_catalog_key',
+    apply: applyMigration013,
+  },
+  {
+    version: 14,
+    name: '014_user_display_name',
+    apply: applyMigration014,
   },
 ];
 

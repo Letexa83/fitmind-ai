@@ -81,6 +81,7 @@ export function equipmentFromDraft(draft: EquipmentDraft, existing: Equipment | 
   const now = nowIsoUtc();
   return equipmentSchema.parse({
     id: existing?.id ?? createId(),
+    catalogKey: existing?.catalogKey ?? null,
     name,
     manufacturer: emptyToNull(draft.manufacturer),
     model: emptyToNull(draft.model),

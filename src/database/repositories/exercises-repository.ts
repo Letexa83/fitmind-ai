@@ -9,6 +9,7 @@ import {
 import type { MuscleGroupId } from '@/domain/profile/constants';
 import { parseStoredRow, toDbFlag } from '@/database/repositories/row-parse';
 import { rethrowConstraint } from '@/database/repositories/sqlite-errors';
+import { normalizeSearch } from '@/utils/search-normalize';
 
 type ExerciseRow = {
   id: string;
@@ -103,7 +104,19 @@ async function hydrateExercises(db: SQLiteDatabase, rows: ExerciseRow[]): Promis
     db,
     rows.map((row) => row.id),
   );
-  return rows.map((row) => mapExercise(row, muscles.get(row.id) ?? []));
+  const exercises: Exercise[] = [];
+  for (const row of rows) {
+    try {
+      exercises.push(mapExercise(row, muscles.get(row.id) ?? []));
+    } catch (error) {
+      // Одна битая карточка не должна обрушивать весь справочник.
+      console.warn(
+        `[exercises] пропуск повреждённой записи ${row.id} (${row.name}):`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+  return exercises;
 }
 
 export async function getExercise(db: SQLiteDatabase, id: string): Promise<Exercise | null> {
@@ -174,9 +187,9 @@ export async function listExercises(
     ...params,
   );
   const exercises = await hydrateExercises(db, rows);
-  const needle = options.nameQuery?.trim().toLocaleLowerCase('ru-RU');
+  const needle = normalizeSearch(options.nameQuery);
   const filtered = needle
-    ? exercises.filter((exercise) => exercise.name.toLocaleLowerCase('ru-RU').includes(needle))
+    ? exercises.filter((exercise) => normalizeSearch(exercise.name).includes(needle))
     : exercises;
 
   return filtered.sort((left, right) => left.name.localeCompare(right.name, 'ru'));
@@ -226,11 +239,11 @@ async function insertExerciseRow(db: SQLiteDatabase, exercise: Exercise): Promis
 export async function insertExercise(db: SQLiteDatabase, exercise: Exercise): Promise<Exercise> {
   const parsed = exerciseSchema.parse(exercise);
 
+  // Без собственной транзакции: импорт каталога уже открывает withTransactionAsync.
+  // Вложенный BEGIN в SQLite даёт "cannot start a transaction within a transaction".
   try {
-    await db.withTransactionAsync(async () => {
-      await insertExerciseRow(db, parsed);
-      await replaceExerciseMuscles(db, parsed.id, parsed.muscles);
-    });
+    await insertExerciseRow(db, parsed);
+    await replaceExerciseMuscles(db, parsed.id, parsed.muscles);
   } catch (error) {
     rethrowConstraint(error, 'Упражнение с таким служебным ключом уже есть.');
   }
@@ -255,28 +268,26 @@ export async function updateExercise(db: SQLiteDatabase, exercise: Exercise): Pr
   }
 
   try {
-    await db.withTransactionAsync(async () => {
-      await db.runAsync(
-        `UPDATE exercises SET
-          name = ?, category = ?, load_kind = ?, technique_description = ?, technique_notes = ?,
-          recommended_rest_seconds = ?, dumbbell_weight_mode = ?, icon_key = ?, is_favorite = ?,
-          is_archived = ?, updated_at = ?
-        WHERE id = ?`,
-        parsed.name,
-        parsed.category,
-        parsed.loadKind,
-        parsed.techniqueDescription,
-        parsed.techniqueNotes,
-        parsed.recommendedRestSeconds,
-        parsed.dumbbellWeightMode,
-        parsed.iconKey,
-        toDbFlag(parsed.isFavorite),
-        toDbFlag(parsed.isArchived),
-        parsed.updatedAt,
-        parsed.id,
-      );
-      await replaceExerciseMuscles(db, parsed.id, parsed.muscles);
-    });
+    await db.runAsync(
+      `UPDATE exercises SET
+        name = ?, category = ?, load_kind = ?, technique_description = ?, technique_notes = ?,
+        recommended_rest_seconds = ?, dumbbell_weight_mode = ?, icon_key = ?, is_favorite = ?,
+        is_archived = ?, updated_at = ?
+      WHERE id = ?`,
+      parsed.name,
+      parsed.category,
+      parsed.loadKind,
+      parsed.techniqueDescription,
+      parsed.techniqueNotes,
+      parsed.recommendedRestSeconds,
+      parsed.dumbbellWeightMode,
+      parsed.iconKey,
+      toDbFlag(parsed.isFavorite),
+      toDbFlag(parsed.isArchived),
+      parsed.updatedAt,
+      parsed.id,
+    );
+    await replaceExerciseMuscles(db, parsed.id, parsed.muscles);
   } catch (error) {
     rethrowConstraint(error, 'Не удалось сохранить упражнение.');
   }
@@ -296,7 +307,7 @@ export async function deleteExercise(db: SQLiteDatabase, id: string): Promise<vo
     }
     rethrowConstraint(
       error,
-      'Упражнение используется в программе. Его можно архивировать, но не удалять.',
+      'Упражнение используется в программе или тренировке. Его можно архивировать, но не удалять.',
     );
   }
 }

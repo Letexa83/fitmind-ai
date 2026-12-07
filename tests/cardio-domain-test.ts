@@ -11,9 +11,92 @@ import {
   bikeActualParamsSchema,
   treadmillActualParamsSchema,
   treadmillPaceSecondsPerKm,
+  type BikeActualParams,
+  type SwimmingActualParams,
+  type TreadmillActualParams,
 } from '@/domain/workout/cardio-params';
-import { resolveCardioItemCompletionStatus } from '@/domain/workout/cardio-completion';
+import {
+  buildCardioCompletionProgress,
+  normalizeActualDistanceMeters,
+  resolveCardioItemCompletionStatus,
+} from '@/domain/workout/cardio-completion';
 import { isCardioLoadKind } from '@/domain/exercises/constants';
+import { resolvePreferredThumb } from '@/database/repositories/photo-thumbs-repository';
+
+function swimActual(
+  overrides: Partial<SwimmingActualParams> = {},
+): SwimmingActualParams {
+  return {
+    kind: 'swimming',
+    poolLengthMeters: 25,
+    distanceInputMode: 'meters',
+    poolLengths: null,
+    distanceMeters: 500,
+    durationSeconds: null,
+    activeDurationSeconds: null,
+    stroke: 'breaststroke',
+    intensity: null,
+    avgHeartRate: null,
+    maxHeartRate: null,
+    stopCount: null,
+    comment: null,
+    ...overrides,
+  };
+}
+
+function bikeActual(overrides: Partial<BikeActualParams> = {}): BikeActualParams {
+  return {
+    kind: 'bike',
+    distanceMeters: 5000,
+    durationSeconds: 1200,
+    resistanceLevel: 5,
+    intensity: null,
+    avgHeartRate: null,
+    maxHeartRate: null,
+    powerWatts: null,
+    cadenceRpm: null,
+    comment: null,
+    ...overrides,
+  };
+}
+
+function treadmillActual(
+  overrides: Partial<TreadmillActualParams> = {},
+): TreadmillActualParams {
+  return {
+    kind: 'treadmill',
+    distanceMeters: 3000,
+    durationSeconds: 1800,
+    mode: 'walking',
+    inclinePercent: null,
+    intensity: null,
+    avgHeartRate: null,
+    maxHeartRate: null,
+    caloriesFromMachine: null,
+    comment: null,
+    ...overrides,
+  };
+}
+
+const swimPlan500 = JSON.stringify({
+  kind: 'swimming',
+  distanceMeters: 500,
+  durationSeconds: null,
+  poolLengthMeters: 25,
+  stroke: 'breaststroke',
+  targetIntensity: null,
+  notes: null,
+});
+
+const swimPlan1200 = JSON.stringify({
+  kind: 'swimming',
+  distanceMeters: 1200,
+  durationSeconds: null,
+  poolLengthMeters: 25,
+  stroke: 'breaststroke',
+  targetIntensity: null,
+  notes: null,
+});
 
 describe('расчёты кардио', () => {
   test('дорожки × длина бассейна', () => {
@@ -50,44 +133,12 @@ describe('расчёты кардио', () => {
   test('наклон 0 отличается от неизвестного', () => {
     expect(
       treadmillActualParamsSchema.safeParse({
-        kind: 'treadmill',
-        distanceMeters: 2500,
-        durationSeconds: 1800,
-        mode: 'walking',
-        inclinePercent: 0,
-        intensity: null,
-        avgHeartRate: null,
-        maxHeartRate: null,
-        caloriesFromMachine: null,
-        comment: null,
+        ...treadmillActual({ inclinePercent: 0 }),
       }).success,
     ).toBe(true);
     expect(
       treadmillActualParamsSchema.safeParse({
-        kind: 'treadmill',
-        distanceMeters: 2500,
-        durationSeconds: null,
-        mode: 'running',
-        inclinePercent: null,
-        intensity: null,
-        avgHeartRate: null,
-        maxHeartRate: null,
-        caloriesFromMachine: null,
-        comment: null,
-      }).success,
-    ).toBe(true);
-    expect(
-      treadmillActualParamsSchema.safeParse({
-        kind: 'treadmill',
-        distanceMeters: null,
-        durationSeconds: null,
-        mode: 'walking',
-        inclinePercent: 0,
-        intensity: null,
-        avgHeartRate: null,
-        maxHeartRate: null,
-        caloriesFromMachine: null,
-        comment: null,
+        ...treadmillActual({ distanceMeters: null, durationSeconds: null }),
       }).success,
     ).toBe(false);
   });
@@ -113,147 +164,258 @@ describe('расчёты кардио', () => {
 
   test('валидация: нельзя пустой факт', () => {
     expect(
-      swimmingActualParamsSchema.safeParse({
-        kind: 'swimming',
-        poolLengthMeters: 25,
-        distanceInputMode: 'meters',
-        poolLengths: null,
-        distanceMeters: null,
-        durationSeconds: null,
-        activeDurationSeconds: null,
-        stroke: null,
-        intensity: null,
-        avgHeartRate: null,
-        maxHeartRate: null,
-        stopCount: null,
-        comment: null,
-      }).success,
+      swimmingActualParamsSchema.safeParse(swimActual({ distanceMeters: null })).success,
     ).toBe(false);
-
-    expect(
-      bikeActualParamsSchema.safeParse({
-        kind: 'bike',
-        distanceMeters: null,
-        durationSeconds: null,
-        resistanceLevel: 5,
-        intensity: null,
-        avgHeartRate: null,
-        maxHeartRate: null,
-        powerWatts: null,
-        cadenceRpm: null,
-        comment: null,
-      }).success,
-    ).toBe(false);
+    expect(bikeActualParamsSchema.safeParse(bikeActual({ distanceMeters: null, durationSeconds: null })).success).toBe(
+      false,
+    );
   });
 
   test('активное время не больше общего', () => {
     expect(
-      swimmingActualParamsSchema.safeParse({
-        kind: 'swimming',
-        poolLengthMeters: 25,
-        distanceInputMode: 'meters',
-        poolLengths: null,
-        distanceMeters: 500,
-        durationSeconds: 600,
-        activeDurationSeconds: 700,
-        stroke: 'breaststroke',
-        intensity: null,
-        avgHeartRate: null,
-        maxHeartRate: null,
-        stopCount: null,
-        comment: null,
-      }).success,
+      swimmingActualParamsSchema.safeParse(
+        swimActual({ durationSeconds: 600, activeDurationSeconds: 700 }),
+      ).success,
     ).toBe(false);
   });
 });
 
-describe('завершение кардио относительно плана', () => {
-  const swimPlan = JSON.stringify({
-    kind: 'swimming',
-    distanceMeters: 1200,
-    durationSeconds: null,
-    poolLengthMeters: 25,
-    stroke: 'breaststroke',
-    targetIntensity: null,
-    notes: null,
+describe('нормализация дистанции плавания', () => {
+  test('fallback из дорожек если meters null', () => {
+    expect(
+      normalizeActualDistanceMeters(
+        swimActual({
+          distanceInputMode: 'lengths',
+          poolLengths: 20,
+          poolLengthMeters: 25,
+          distanceMeters: null,
+          durationSeconds: 600,
+        }),
+      ),
+    ).toBe(500);
   });
 
-  test('факт меньше плана → PARTIAL', () => {
+  test('режим дорожек: длины важнее устаревших meters', () => {
+    expect(
+      normalizeActualDistanceMeters(
+        swimActual({
+          distanceInputMode: 'lengths',
+          poolLengths: 19,
+          poolLengthMeters: 25,
+          distanceMeters: 500,
+        }),
+      ),
+    ).toBe(475);
+  });
+});
+
+describe('завершение кардио: плавание §11', () => {
+  test('500 м / 20 × 25 м → COMPLETED', () => {
     expect(
       resolveCardioItemCompletionStatus({
         addSource: 'FROM_PLAN',
-        planParamsJson: swimPlan,
-        actual: {
-          kind: 'swimming',
-          poolLengthMeters: 25,
-          distanceInputMode: 'meters',
-          poolLengths: null,
-          distanceMeters: 800,
-          durationSeconds: 1800,
-          activeDurationSeconds: null,
-          stroke: 'breaststroke',
-          intensity: null,
-          avgHeartRate: null,
-          maxHeartRate: null,
-          stopCount: null,
-          comment: null,
-        },
+        planParamsJson: swimPlan500,
+        actual: swimActual({
+          distanceInputMode: 'lengths',
+          poolLengths: 20,
+          distanceMeters: 500,
+        }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('500 м / 10 × 50 м → COMPLETED', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: swimPlan500,
+        actual: swimActual({
+          distanceInputMode: 'lengths',
+          poolLengthMeters: 50,
+          poolLengths: 10,
+          distanceMeters: 500,
+        }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('500 м / 24 × 25 м → COMPLETED', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: swimPlan500,
+        actual: swimActual({
+          distanceInputMode: 'lengths',
+          poolLengths: 24,
+          distanceMeters: 600,
+        }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('500 м / 18 × 25 м → PARTIAL', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: swimPlan500,
+        actual: swimActual({
+          distanceInputMode: 'lengths',
+          poolLengths: 18,
+          distanceMeters: 450,
+        }),
       }),
     ).toBe('PARTIAL');
   });
 
-  test('факт равен плану → COMPLETED', () => {
+  test('500 м / 19 × 25 м → PARTIAL', () => {
     expect(
       resolveCardioItemCompletionStatus({
         addSource: 'FROM_PLAN',
-        planParamsJson: swimPlan,
-        actual: {
-          kind: 'swimming',
-          poolLengthMeters: 25,
-          distanceInputMode: 'meters',
-          poolLengths: 48,
-          distanceMeters: 1200,
-          durationSeconds: 2400,
-          activeDurationSeconds: null,
-          stroke: 'breaststroke',
-          intensity: null,
-          avgHeartRate: null,
-          maxHeartRate: null,
-          stopCount: null,
-          comment: null,
-        },
+        planParamsJson: swimPlan500,
+        actual: swimActual({
+          distanceInputMode: 'lengths',
+          poolLengths: 19,
+          distanceMeters: 500,
+        }),
       }),
-    ).toBe('COMPLETED');
+    ).toBe('PARTIAL');
   });
 
-  test('свободный блок без плана → COMPLETED', () => {
+  test('1200 м / 48 × 25 м → COMPLETED', () => {
     expect(
       resolveCardioItemCompletionStatus({
-        addSource: 'ADDED',
-        planParamsJson: swimPlan,
-        actual: {
-          kind: 'swimming',
-          poolLengthMeters: 25,
-          distanceInputMode: 'meters',
-          poolLengths: null,
-          distanceMeters: 300,
-          durationSeconds: null,
-          activeDurationSeconds: null,
-          stroke: null,
-          intensity: null,
-          avgHeartRate: null,
-          maxHeartRate: null,
-          stopCount: null,
-          comment: null,
-        },
+        addSource: 'FROM_PLAN',
+        planParamsJson: swimPlan1200,
+        actual: swimActual({
+          distanceInputMode: 'lengths',
+          poolLengths: 48,
+          distanceMeters: 1200,
+        }),
       }),
     ).toBe('COMPLETED');
   });
 
-  test('вело: другое сопротивление не делает PARTIAL при полной длительности', () => {
-    const bikePlan = JSON.stringify({
+  test('1200 м / 24 × 50 м → COMPLETED', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: swimPlan1200,
+        actual: swimActual({
+          distanceInputMode: 'lengths',
+          poolLengthMeters: 50,
+          poolLengths: 24,
+          distanceMeters: 1200,
+        }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('500 м / 500 м напрямую → COMPLETED', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: swimPlan500,
+        actual: swimActual({ distanceMeters: 500 }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('500 м / сумма сегментов 600 м → COMPLETED', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: swimPlan500,
+        actual: swimActual({ distanceMeters: 600 }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('20 м в режиме метров при плане 500 → PARTIAL', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: swimPlan500,
+        actual: swimActual({ distanceMeters: 20 }),
+      }),
+    ).toBe('PARTIAL');
+  });
+
+  test('дорожки без meters в JSON → COMPLETED через fallback', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: swimPlan500,
+        actual: swimActual({
+          distanceInputMode: 'lengths',
+          poolLengths: 20,
+          distanceMeters: null,
+          durationSeconds: 900,
+        }),
+      }),
+    ).toBe('COMPLETED');
+  });
+});
+
+describe('завершение кардио: вело §11', () => {
+  const bikePlan5km = JSON.stringify({
+    kind: 'bike',
+    distanceMeters: 5000,
+    durationSeconds: 1800,
+    resistanceLevel: 5,
+    targetIntensity: null,
+    notes: null,
+  });
+
+  test('5 км / 18 км → COMPLETED (дистанция приоритетнее времени)', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: bikePlan5km,
+        actual: bikeActual({ distanceMeters: 18000, durationSeconds: 900, resistanceLevel: 3 }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('18 км / 18 км → COMPLETED', () => {
+    const plan = JSON.stringify({
       kind: 'bike',
-      distanceMeters: 20000,
+      distanceMeters: 18000,
+      durationSeconds: 2700,
+      resistanceLevel: 5,
+      targetIntensity: null,
+      notes: null,
+    });
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: plan,
+        actual: bikeActual({ distanceMeters: 18000, durationSeconds: 2700 }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('18 км план / 15 км факт → PARTIAL', () => {
+    const plan = JSON.stringify({
+      kind: 'bike',
+      distanceMeters: 18000,
+      durationSeconds: 2700,
+      resistanceLevel: 5,
+      targetIntensity: null,
+      notes: null,
+    });
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: plan,
+        actual: bikeActual({ distanceMeters: 15000, durationSeconds: 2700 }),
+      }),
+    ).toBe('PARTIAL');
+  });
+
+  test('20 минут план / 25 минут факт → COMPLETED по времени', () => {
+    const plan = JSON.stringify({
+      kind: 'bike',
+      distanceMeters: null,
       durationSeconds: 1200,
       resistanceLevel: 5,
       targetIntensity: null,
@@ -262,27 +424,69 @@ describe('завершение кардио относительно плана'
     expect(
       resolveCardioItemCompletionStatus({
         addSource: 'FROM_PLAN',
-        planParamsJson: bikePlan,
-        actual: {
-          kind: 'bike',
-          distanceMeters: 18000,
-          durationSeconds: 1200,
-          resistanceLevel: 4,
-          intensity: null,
-          avgHeartRate: null,
-          maxHeartRate: null,
-          powerWatts: null,
-          cadenceRpm: null,
-          comment: null,
-        },
+        planParamsJson: plan,
+        actual: bikeActual({ distanceMeters: null, durationSeconds: 1500 }),
       }),
     ).toBe('COMPLETED');
   });
 
-  test('беговая: другой наклон не делает PARTIAL при полной длительности', () => {
+  test('план 5 км сопротивление 5; факт 5 км сопротивление 3 → COMPLETED', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: bikePlan5km,
+        actual: bikeActual({ distanceMeters: 5000, resistanceLevel: 3 }),
+      }),
+    ).toBe('COMPLETED');
+  });
+});
+
+describe('завершение кардио: беговая §11', () => {
+  const plan3km = JSON.stringify({
+    kind: 'treadmill',
+    distanceMeters: 3000,
+    durationSeconds: null,
+    mode: 'walking',
+    targetSpeedKmh: null,
+    inclinePercent: null,
+    targetIntensity: null,
+    notes: null,
+  });
+
+  test('3 км / 3 км → COMPLETED', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: plan3km,
+        actual: treadmillActual({ distanceMeters: 3000 }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('3 км / 3,5 км → COMPLETED', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: plan3km,
+        actual: treadmillActual({ distanceMeters: 3500 }),
+      }),
+    ).toBe('COMPLETED');
+  });
+
+  test('3 км / 2,5 км → PARTIAL', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: plan3km,
+        actual: treadmillActual({ distanceMeters: 2500 }),
+      }),
+    ).toBe('PARTIAL');
+  });
+
+  test('30 минут / 35 минут → COMPLETED', () => {
     const plan = JSON.stringify({
       kind: 'treadmill',
-      distanceMeters: 2500,
+      distanceMeters: null,
       durationSeconds: 1800,
       mode: 'walking',
       targetSpeedKmh: null,
@@ -294,19 +498,126 @@ describe('завершение кардио относительно плана'
       resolveCardioItemCompletionStatus({
         addSource: 'FROM_PLAN',
         planParamsJson: plan,
-        actual: {
-          kind: 'treadmill',
-          distanceMeters: 2500,
-          durationSeconds: 1800,
-          mode: 'walking',
-          inclinePercent: 3,
-          intensity: null,
-          avgHeartRate: null,
-          maxHeartRate: null,
-          caloriesFromMachine: null,
-          comment: null,
-        },
+        actual: treadmillActual({
+          distanceMeters: null,
+          durationSeconds: 2100,
+          inclinePercent: 2,
+        }),
       }),
     ).toBe('COMPLETED');
+  });
+});
+
+describe('свободное кардио и прогресс', () => {
+  test('ADDED с плейсхолдером 500 м / 100 м → PARTIAL', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'ADDED',
+        planParamsJson: JSON.stringify({
+          kind: 'swimming',
+          distanceMeters: 500,
+          durationSeconds: null,
+          poolLengthMeters: 25,
+          stroke: 'breaststroke',
+          targetIntensity: null,
+          notes: null,
+          freeForm: true,
+        }),
+        actual: swimActual({ distanceMeters: 100 }),
+      }),
+    ).toBe('PARTIAL');
+  });
+
+  test('ADDED с плейсхолдером 500 м / 19×25 → PARTIAL', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'ADDED',
+        planParamsJson: JSON.stringify({
+          kind: 'swimming',
+          distanceMeters: 500,
+          durationSeconds: null,
+          poolLengthMeters: 25,
+          stroke: 'breaststroke',
+          targetIntensity: null,
+          notes: null,
+          freeForm: true,
+        }),
+        actual: swimActual({
+          distanceInputMode: 'lengths',
+          poolLengths: 19,
+          distanceMeters: 500,
+        }),
+      }),
+    ).toBe('PARTIAL');
+  });
+
+  test('freeForm без положительной цели → COMPLETED при факте', () => {
+    const plan = JSON.stringify({
+      kind: 'treadmill',
+      distanceMeters: null,
+      durationSeconds: null,
+      mode: 'walking',
+      targetSpeedKmh: null,
+      inclinePercent: null,
+      targetIntensity: null,
+      notes: null,
+      freeForm: true,
+    });
+    // plan without goals won't parse (superRefine). Use swimming with freeForm and
+    // treat via ADDED path with goals cleared — use FROM_PLAN without goals via bike nulls:
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'ADDED',
+        planParamsJson: JSON.stringify({
+          kind: 'bike',
+          distanceMeters: null,
+          durationSeconds: null,
+          resistanceLevel: null,
+          targetIntensity: null,
+          notes: null,
+          freeForm: true,
+        }),
+        actual: bikeActual({ distanceMeters: 1000, durationSeconds: 600 }),
+      }),
+    ).toBe('COMPLETED');
+    void plan;
+  });
+
+  test('нет фактической дистанции при плане по дистанции → PARTIAL', () => {
+    expect(
+      resolveCardioItemCompletionStatus({
+        addSource: 'FROM_PLAN',
+        planParamsJson: swimPlan500,
+        actual: swimActual({ distanceMeters: null, poolLengths: null, durationSeconds: 600 }),
+      }),
+    ).toBe('PARTIAL');
+  });
+
+  test('процент выполнения может быть > 100', () => {
+    const progress = buildCardioCompletionProgress({
+      planParamsJson: swimPlan500,
+      actual: swimActual({ distanceMeters: 600 }),
+    });
+    expect(progress.completionPercent).toBe(120);
+    expect(progress.primaryMetric).toBe('distance');
+  });
+});
+
+describe('миниатюры: приоритет оборудования', () => {
+  test('оборудование важнее упражнения', () => {
+    const preferred = resolvePreferredThumb({
+      equipment: { relativePath: 'photos/equipment/a.jpg', photoCount: 2 },
+      exercise: { relativePath: 'photos/exercises/b.jpg', photoCount: 3 },
+    });
+    expect(preferred.relativePath).toBe('photos/equipment/a.jpg');
+    expect(preferred.photoCount).toBe(5);
+  });
+
+  test('fallback на упражнение', () => {
+    const preferred = resolvePreferredThumb({
+      equipment: { relativePath: null, photoCount: 0 },
+      exercise: { relativePath: 'photos/exercises/b.jpg', photoCount: 1 },
+    });
+    expect(preferred.relativePath).toBe('photos/exercises/b.jpg');
   });
 });

@@ -9,23 +9,31 @@ import {
   View,
 } from 'react-native';
 import { Button, Text } from 'react-native-paper';
-import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Stack, router, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ExerciseIcon } from '@/components/exercise-icon';
+import { EntityPhotoThumb } from '@/components/entity-photo-thumb';
 import { SessionPhotosSheet } from '@/components/session-photos-sheet';
 import { CardioBikePanel } from '@/components/workout/cardio-bike-panel';
 import { CardioSwimmingPanel } from '@/components/workout/cardio-swimming-panel';
 import { CardioTreadmillPanel } from '@/components/workout/cardio-treadmill-panel';
 import { RestTimerBar } from '@/components/workout/rest-timer-bar';
 import { SessionExercisePreviewCard } from '@/components/workout/session-exercise-preview-card';
+import { SessionEquipmentActions } from '@/components/workout/session-equipment-actions';
 import { StrengthSetsPanel } from '@/components/workout/strength-sets-panel';
 import { listCardioIntervalsBySession } from '@/database/repositories/cardio-intervals-repository';
 import { WorkoutStatusRow } from '@/components/workout-status-row';
 import { OverflowMenu } from '@/components/ui/overflow-menu';
+import { useExercisePickerStore } from '@/stores/exercise-picker-store';
 import { getExercise } from '@/database/repositories/exercises-repository';
+import {
+  mapEquipmentPhotoThumbs,
+  mapExercisePhotoThumbs,
+  resolvePreferredThumb,
+  type EntityPhotoThumbInfo,
+} from '@/database/repositories/photo-thumbs-repository';
 import { getAppSettings } from '@/database/repositories/settings-repository';
 import { listStrengthSetsByWorkoutItem } from '@/database/repositories/strength-sets-repository';
 import { listWorkoutItemsBySession } from '@/database/repositories/workout-items-repository';
@@ -244,8 +252,17 @@ function otherItemSubtitle(view: WorkoutItemWithSets): string {
       return `План ${parsed.data.distanceMeters} м`;
     }
     if (parsed.success && parsed.data.kind === 'bike') {
-      const minutes = Math.round(parsed.data.durationSeconds / 60);
-      return `План ${minutes} мин · ур. ${parsed.data.resistanceLevel}`;
+      const parts: string[] = ['План'];
+      if (parsed.data.distanceMeters != null) {
+        parts.push(`${parsed.data.distanceMeters / 1000} км`);
+      }
+      if (parsed.data.durationSeconds != null) {
+        parts.push(`${Math.round(parsed.data.durationSeconds / 60)} мин`);
+      }
+      if (parsed.data.resistanceLevel != null) {
+        parts.push(`ур. ${parsed.data.resistanceLevel}`);
+      }
+      return parts.join(' · ');
     }
     if (parsed.success && parsed.data.kind === 'treadmill') {
       const parts: string[] = ['План'];
@@ -343,6 +360,8 @@ export default function ActiveWorkoutScreen() {
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [photosOpen, setPhotosOpen] = useState(false);
   const [iconByExerciseId, setIconByExerciseId] = useState<Record<string, string | null>>({});
+  const [exerciseThumbs, setExerciseThumbs] = useState<Record<string, EntityPhotoThumbInfo>>({});
+  const [equipmentThumbs, setEquipmentThumbs] = useState<Record<string, EntityPhotoThumbInfo>>({});
   const settings = useAppStore((state) => state.settings);
 
   const reload = useCallback(async () => {
@@ -376,6 +395,13 @@ export default function ActiveWorkoutScreen() {
 
     const iconMap: Record<string, string | null> = {};
     const uniqueExerciseIds = [...new Set(views.map((view) => view.item.exerciseId))];
+    const uniqueEquipmentIds = [
+      ...new Set(
+        views
+          .map((view) => view.item.equipmentId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
     await Promise.all(
       uniqueExerciseIds.map(async (exerciseId) => {
         const exercise = await getExercise(db, exerciseId);
@@ -383,6 +409,8 @@ export default function ActiveWorkoutScreen() {
       }),
     );
     setIconByExerciseId(iconMap);
+    setExerciseThumbs(await mapExercisePhotoThumbs(db, uniqueExerciseIds));
+    setEquipmentThumbs(await mapEquipmentPhotoThumbs(db, uniqueEquipmentIds));
 
     const preferred = await getActiveWorkoutItemPreference(db, next.id);
     const resolved = resolveActiveWorkoutItemId(views, preferred);
@@ -537,8 +565,13 @@ export default function ActiveWorkoutScreen() {
     isReopenableWorkoutSessionStatus(session.status) &&
     session.localDate === toLocalDateString();
 
+  function openExercisePick(href: Href, scenario: 'session_add' | 'session_replace') {
+    useExercisePickerStore.getState().clearSelected(scenario);
+    router.push(href);
+  }
+
   const addExerciseHref = session
-    ? appHref(`/workout/add-exercise?sessionId=${session.id}`)
+    ? appHref(`/exercises/pick?scenario=session_add&sessionId=${session.id}`)
     : null;
 
   async function runAction(
@@ -677,7 +710,7 @@ export default function ActiveWorkoutScreen() {
                 text: 'Добавить упражнение',
                 onPress: () => {
                   if (addExerciseHref) {
-                    router.push(addExerciseHref);
+                    openExercisePick(addExerciseHref, 'session_add');
                   }
                 },
               },
@@ -952,6 +985,12 @@ export default function ActiveWorkoutScreen() {
               <ActiveExerciseCard
                 view={activeView}
                 iconKey={iconByExerciseId[activeView.item.exerciseId] ?? null}
+                photoThumb={resolvePreferredThumb({
+                  equipment: activeView.item.equipmentId
+                    ? equipmentThumbs[activeView.item.equipmentId]
+                    : null,
+                  exercise: exerciseThumbs[activeView.item.exerciseId],
+                })}
                 isOpenSession={Boolean(isOpen)}
                 busy={busy}
                 palette={palette}
@@ -965,6 +1004,11 @@ export default function ActiveWorkoutScreen() {
                 }
                 pendingOpenSetId={pendingOpenSetId}
                 onPendingOpenConsumed={() => setPendingOpenSetId(null)}
+                onEquipmentChanged={() => {
+                  void reload().catch((error: unknown) => {
+                    setMessage(toUserFacingWorkoutError(error));
+                  });
+                }}
                 onSaveSet={(input) =>
                   void runAction(async () => {
                     await saveSet(input);
@@ -1028,7 +1072,26 @@ export default function ActiveWorkoutScreen() {
                     }
                   })
                 }
+                onReplaceExercise={() => {
+                  if (!session) {
+                    return;
+                  }
+                  openExercisePick(
+                    appHref(
+                      `/exercises/pick?scenario=session_replace&sessionId=${session.id}&replaceItemId=${activeView.item.id}`,
+                    ),
+                    'session_replace',
+                  );
+                }}
                 onRemoveExercise={() => {
+                  if (!isOpen || !session) {
+                    setMessage(
+                      'Удалять упражнения можно только в незавершённой тренировке. Сначала возобновите её.',
+                    );
+                    return;
+                  }
+                  const itemId = activeView.item.id;
+                  const sessionIdForRemove = session.id;
                   const hasConfirmedStrength = activeView.sets.some(
                     (set) => set.status === 'CONFIRMED',
                   );
@@ -1039,30 +1102,34 @@ export default function ActiveWorkoutScreen() {
                     hasConfirmedCardio,
                     exerciseName: activeView.item.exerciseNameSnapshot,
                   });
-                  Alert.alert(warning.title, warning.message, [
-                    { text: 'Отмена', style: 'cancel' },
-                    {
-                      text: 'Удалить',
-                      style: 'destructive',
-                      onPress: () => {
-                        void runAction(async () => {
-                          const nextId = suggestNextIncompleteItemId(
-                            items,
-                            activeView.item.id,
-                          );
-                          await removeWorkoutItemFromSession(db, {
-                            workoutItemId: activeView.item.id,
+                  // После закрытия Paper Menu Alert на Android надёжнее с небольшой задержкой.
+                  setTimeout(() => {
+                    Alert.alert(warning.title, warning.message, [
+                      { text: 'Отмена', style: 'cancel' },
+                      {
+                        text: 'Удалить',
+                        style: 'destructive',
+                        onPress: () => {
+                          void runAction(async () => {
+                            const nextId = suggestNextIncompleteItemId(items, itemId);
+                            await removeWorkoutItemFromSession(db, {
+                              workoutItemId: itemId,
+                            });
+                            if (nextId) {
+                              await setActiveWorkoutItemPreference(
+                                db,
+                                sessionIdForRemove,
+                                nextId,
+                              );
+                              setActiveItemId(nextId);
+                            } else {
+                              setActiveItemId(null);
+                            }
                           });
-                          if (nextId && session) {
-                            await setActiveWorkoutItemPreference(db, session.id, nextId);
-                            setActiveItemId(nextId);
-                          } else {
-                            setActiveItemId(null);
-                          }
-                        });
+                        },
                       },
-                    },
-                  ]);
+                    ]);
+                  }, 50);
                 }}
                 onSessionRestOverride={(policy) =>
                   void runAction(async () => {
@@ -1095,7 +1162,7 @@ export default function ActiveWorkoutScreen() {
                   <Button
                     mode="contained"
                     disabled={busy}
-                    onPress={() => router.push(addExerciseHref)}>
+                    onPress={() => openExercisePick(addExerciseHref, 'session_add')}>
                     Добавить упражнение
                   </Button>
                 ) : null}
@@ -1130,20 +1197,31 @@ export default function ActiveWorkoutScreen() {
                     {remainingViews.length}
                   </Text>
                 </View>
-                {remainingViews.map((view) => (
-                  <SessionExercisePreviewCard
-                    key={view.item.id}
-                    title={view.item.exerciseNameSnapshot}
-                    subtitle={otherItemSubtitle(view)}
-                    status={resolveUserFacingExerciseStatus({
-                      item: view.item,
-                      sets: view.sets,
-                      isActive: false,
-                      cardioConfirmed: view.cardio?.status === 'CONFIRMED',
-                    })}
-                    onPress={() => void selectItem(view.item.id)}
-                  />
-                ))}
+                {remainingViews.map((view) => {
+                  const thumb = resolvePreferredThumb({
+                    equipment: view.item.equipmentId
+                      ? equipmentThumbs[view.item.equipmentId]
+                      : null,
+                    exercise: exerciseThumbs[view.item.exerciseId],
+                  });
+                  return (
+                    <SessionExercisePreviewCard
+                      key={view.item.id}
+                      title={view.item.exerciseNameSnapshot}
+                      subtitle={otherItemSubtitle(view)}
+                      status={resolveUserFacingExerciseStatus({
+                        item: view.item,
+                        sets: view.sets,
+                        isActive: false,
+                        cardioConfirmed: view.cardio?.status === 'CONFIRMED',
+                      })}
+                      relativePath={thumb.relativePath}
+                      photoCount={thumb.photoCount}
+                      iconKey={iconByExerciseId[view.item.exerciseId] ?? null}
+                      onPress={() => void selectItem(view.item.id)}
+                    />
+                  );
+                })}
               </View>
             ) : null}
 
@@ -1167,20 +1245,31 @@ export default function ActiveWorkoutScreen() {
                   </Text>
                 </Pressable>
                 {completedExpanded
-                  ? partitions.hidden.map((view) => (
-                      <SessionExercisePreviewCard
-                        key={view.item.id}
-                        title={view.item.exerciseNameSnapshot}
-                        subtitle={otherItemSubtitle(view)}
-                        status={resolveUserFacingExerciseStatus({
-                          item: view.item,
-                          sets: view.sets,
-                          isActive: false,
-                          cardioConfirmed: view.cardio?.status === 'CONFIRMED',
-                        })}
-                        onPress={() => void selectItem(view.item.id)}
-                      />
-                    ))
+                  ? partitions.hidden.map((view) => {
+                      const thumb = resolvePreferredThumb({
+                        equipment: view.item.equipmentId
+                          ? equipmentThumbs[view.item.equipmentId]
+                          : null,
+                        exercise: exerciseThumbs[view.item.exerciseId],
+                      });
+                      return (
+                        <SessionExercisePreviewCard
+                          key={view.item.id}
+                          title={view.item.exerciseNameSnapshot}
+                          subtitle={otherItemSubtitle(view)}
+                          status={resolveUserFacingExerciseStatus({
+                            item: view.item,
+                            sets: view.sets,
+                            isActive: false,
+                            cardioConfirmed: view.cardio?.status === 'CONFIRMED',
+                          })}
+                          relativePath={thumb.relativePath}
+                          photoCount={thumb.photoCount}
+                          iconKey={iconByExerciseId[view.item.exerciseId] ?? null}
+                          onPress={() => void selectItem(view.item.id)}
+                        />
+                      );
+                    })
                   : null}
               </View>
             ) : null}
@@ -1190,7 +1279,7 @@ export default function ActiveWorkoutScreen() {
                 <Button
                   mode="outlined"
                   disabled={busy}
-                  onPress={() => router.push(addExerciseHref)}>
+                  onPress={() => openExercisePick(addExerciseHref, 'session_add')}>
                   Добавить упражнение
                 </Button>
               ) : null}
@@ -1233,6 +1322,7 @@ export default function ActiveWorkoutScreen() {
 function ActiveExerciseCard(props: {
   view: WorkoutItemWithSets;
   iconKey: string | null;
+  photoThumb: { relativePath: string | null; photoCount: number };
   isOpenSession: boolean;
   busy: boolean;
   palette: ReturnType<typeof useResolvedTheme>['palette'];
@@ -1261,13 +1351,16 @@ function ActiveExerciseCard(props: {
   onDeleteSet: (setId: string) => void;
   onChangeWeightMode: (mode: WeightAccountingMode) => void;
   onSkipExercise: () => void;
+  onReplaceExercise: () => void;
   onRemoveExercise: () => void;
   onSessionRestOverride: (policy: RestPolicy | null) => void;
   onResumeExercise: () => void;
+  onEquipmentChanged: () => void;
 }) {
   const {
     view,
     iconKey,
+    photoThumb,
     isOpenSession,
     busy,
     palette,
@@ -1286,9 +1379,11 @@ function ActiveExerciseCard(props: {
     onDeleteSet,
     onChangeWeightMode,
     onSkipExercise,
+    onReplaceExercise,
     onRemoveExercise,
     onSessionRestOverride,
     onResumeExercise,
+    onEquipmentChanged,
   } = props;
   const { item, sets, cardio, cardioIntervals } = view;
   const equipmentName = equipmentNameFromItem(item);
@@ -1415,6 +1510,11 @@ function ActiveExerciseCard(props: {
                   title: 'Пропустить упражнение',
                   onPress: onSkipExercise,
                 },
+                {
+                  key: 'replace',
+                  title: 'Заменить упражнение',
+                  onPress: onReplaceExercise,
+                },
                 ...(canRemove
                   ? [
                       {
@@ -1431,15 +1531,29 @@ function ActiveExerciseCard(props: {
         </View>
 
         <View style={styles.activeTitleRow}>
-          <ExerciseIcon iconKey={iconKey} size={28} color={palette.text} />
-          <Text variant="titleLarge" style={{ color: palette.text, flex: 1 }}>
+          <EntityPhotoThumb
+            relativePath={photoThumb.relativePath}
+            photoCount={photoThumb.photoCount}
+            iconKey={iconKey}
+            size="expanded"
+            editable={isOpenSession}
+            onPress={onOpenPhotos}
+            accessibilityLabel="Фотографии упражнения"
+          />
+          <Text variant="titleLarge" style={{ color: palette.text, flex: 1 }} numberOfLines={3}>
             {item.exerciseNameSnapshot}
           </Text>
-          <Button compact mode="outlined" icon="image-outline" onPress={onOpenPhotos}>
-            Фото
-          </Button>
         </View>
-        {equipmentName ? (
+        {item.loadKind === 'strength' ? (
+          <SessionEquipmentActions
+            workoutItemId={item.id}
+            exerciseId={item.exerciseId}
+            equipmentId={item.equipmentId}
+            equipmentName={equipmentName}
+            enabled={isOpenSession && canEdit}
+            onChanged={onEquipmentChanged}
+          />
+        ) : equipmentName ? (
           <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
             {equipmentName}
           </Text>
@@ -1552,7 +1666,7 @@ function ActiveExerciseCard(props: {
           </Text>
         ) : null}
 
-        {canRemove && item.addSource === 'ADDED' ? (
+        {canRemove && isOpenSession ? (
           <Button
             mode="outlined"
             textColor={palette.error}

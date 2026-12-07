@@ -5,6 +5,12 @@ const optionalText = (max: number) => z.string().trim().max(max).nullable();
 export const equipmentSchema = z
   .object({
     id: z.string().uuid(),
+    catalogKey: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9_]+$/)
+      .max(64)
+      .nullable(),
     name: z.string().trim().min(1).max(200),
     manufacturer: optionalText(200),
     model: optionalText(200),

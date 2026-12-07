@@ -1,31 +1,29 @@
-import { ScrollView, StyleSheet } from 'react-native';
-import { Text } from 'react-native-paper';
+import { StyleSheet, View } from 'react-native';
 import { Stack } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { EquipmentCatalogPanel } from '@/components/equipment-catalog-panel';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 
 export default function DirectoryEquipmentScreen() {
   const { palette } = useResolvedTheme();
+  const insets = useSafeAreaInsets();
 
   return (
-    <ScrollView
-      style={{ backgroundColor: palette.background }}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled">
+    <View
+      style={[
+        styles.screen,
+        { backgroundColor: palette.background, paddingBottom: Math.max(insets.bottom, 8) },
+      ]}>
       <Stack.Screen options={{ title: 'Тренажёры' }} />
-      <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-        Оборудование зала. Связь с упражнением настраивается в карточке упражнения.
-      </Text>
-      <EquipmentCatalogPanel />
-    </ScrollView>
+      <View style={styles.content}>
+        <EquipmentCatalogPanel />
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    gap: 12,
-    padding: 16,
-    paddingBottom: 32,
-  },
+  screen: { flex: 1 },
+  content: { flex: 1, paddingHorizontal: 12, paddingTop: 8 },
 });

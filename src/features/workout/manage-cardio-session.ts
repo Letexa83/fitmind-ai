@@ -7,6 +7,7 @@ import {
 } from '@/database/repositories/cardio-intervals-repository';
 import { updateCardioSession } from '@/database/repositories/cardio-sessions-repository';
 import { ensurePlannedCardioSessionForItem } from '@/features/workout/create-cardio-session';
+import { recalculateCardioItemCompletionStatus } from '@/features/workout/recalculate-cardio-item-status';
 import {
   getWorkoutItem,
   updateWorkoutItem,
@@ -173,6 +174,11 @@ export async function confirmCardioSession(
 
   if (savedIntervals.length === 0 && cardio.loadKind === 'swimming') {
     savedIntervals = await listCardioIntervalsBySession(db, cardio.id);
+  }
+
+  // После правки факта пересчитать PARTIAL/COMPLETED без массовой перезаписи истории.
+  if (item.status === 'PARTIAL' || item.status === 'COMPLETED') {
+    await recalculateCardioItemCompletionStatus(db, item.id, now);
   }
 
   return { cardio: updated, intervals: savedIntervals };

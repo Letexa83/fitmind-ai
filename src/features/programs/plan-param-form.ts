@@ -99,9 +99,14 @@ export function planParamFormFromParams(params: PlanLoadParams): PlanParamForm {
   }
   return {
     ...emptyPlanParamForm({ loadKind: 'bike' } as Exercise),
-    bikeDistanceMeters: String(params.distanceMeters),
-    durationMinutes: String(Math.max(1, Math.round(params.durationSeconds / 60))),
-    resistanceLevel: String(params.resistanceLevel),
+    bikeDistanceMeters:
+      params.distanceMeters != null ? String(params.distanceMeters) : '',
+    durationMinutes:
+      params.durationSeconds != null
+        ? String(Math.max(1, Math.round(params.durationSeconds / 60)))
+        : '',
+    resistanceLevel:
+      params.resistanceLevel != null ? String(params.resistanceLevel) : '5',
   };
 }
 

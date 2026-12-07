@@ -8,7 +8,7 @@ const optionalNote = z.string().trim().max(1000).nullable();
 export const strengthPlanParamsSchema = z
   .object({
     kind: z.literal('strength'),
-    sets: z.number().int().min(1).max(30),
+    sets: z.number().int().min(0).max(30),
     minReps: z.number().int().min(1).max(200),
     maxReps: z.number().int().min(1).max(200),
     weightKg: z.number().min(0).max(1000).nullable(),
@@ -21,6 +21,7 @@ export const strengthPlanParamsSchema = z
     targetRir: z.number().int().min(0).max(10).nullable(),
     dumbbellWeightMode: z.enum(DUMBBELL_WEIGHT_MODES).nullable(),
     notes: optionalNote,
+    freeForm: z.boolean().optional(),
   })
   .superRefine((value, context) => {
     if (value.maxReps < value.minReps) {
@@ -40,16 +41,29 @@ export const swimmingPlanParamsSchema = z.object({
   stroke: z.enum(SWIM_STROKES),
   targetIntensity: z.number().int().min(1).max(10).nullable(),
   notes: optionalNote,
+  /** Свободное упражнение без жёсткой цели в сессии. */
+  freeForm: z.boolean().optional(),
 });
 
-export const bikePlanParamsSchema = z.object({
-  kind: z.literal('bike'),
-  distanceMeters: z.number().int().min(1).max(500000),
-  durationSeconds: z.number().int().min(1).max(86400),
-  resistanceLevel: z.number().int().min(1).max(40),
-  targetIntensity: z.number().int().min(1).max(10).nullable(),
-  notes: optionalNote,
-});
+export const bikePlanParamsSchema = z
+  .object({
+    kind: z.literal('bike'),
+    distanceMeters: z.number().int().min(1).max(500000).nullable(),
+    durationSeconds: z.number().int().min(1).max(86400).nullable(),
+    resistanceLevel: z.number().int().min(1).max(40).nullable(),
+    targetIntensity: z.number().int().min(1).max(10).nullable(),
+    notes: optionalNote,
+    freeForm: z.boolean().optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.distanceMeters == null && value.durationSeconds == null) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Укажите плановую дистанцию или продолжительность.',
+        path: ['distanceMeters'],
+      });
+    }
+  });
 
 export const treadmillPlanParamsSchema = z
   .object({
@@ -61,6 +75,7 @@ export const treadmillPlanParamsSchema = z
     inclinePercent: z.number().min(-30).max(40).nullable(),
     targetIntensity: z.number().int().min(1).max(10).nullable(),
     notes: optionalNote,
+    freeForm: z.boolean().optional(),
   })
   .superRefine((value, context) => {
     if (value.distanceMeters == null && value.durationSeconds == null) {

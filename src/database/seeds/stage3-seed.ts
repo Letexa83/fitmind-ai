@@ -17,6 +17,7 @@ import { STARTER_EXERCISES } from '@/domain/exercises/starter-catalog';
 import { suggestedExerciseIconKey } from '@/domain/icons/exercise-icon-registry';
 import { SYSTEM_SCHEDULE_REASONS } from '@/domain/schedule/constants';
 import { scheduleChangeReasonSchema } from '@/domain/schedule/schemas';
+import { CATALOG_IMPORT_FLAG } from '@/features/catalog/import-portable-catalog';
 import { nowIsoUtc } from '@/utils/datetime';
 import { createId } from '@/utils/id';
 
@@ -87,6 +88,20 @@ async function seedSystemReasons(db: SQLiteDatabase, now: string): Promise<void>
  * Повторный запуск безопасен; новые ключи (например treadmill) появляются при обновлении.
  */
 async function seedStarterExercises(db: SQLiteDatabase, now: string): Promise<void> {
+  // После импорта полного каталога 4.4.1 мини-сид не досеиваем — иначе вернутся старые 12 ключей.
+  const catalogImported = await getAppDataFlag(db, CATALOG_IMPORT_FLAG);
+  if (catalogImported) {
+    await setAppDataFlag(db, STAGE3_STARTER_EXERCISES_FLAG, '1', now);
+    return;
+  }
+
+  // После полного сброса справочника флаг ставится вручную, чтобы база осталась пустой
+  // до явной загрузки каталога из меню.
+  const starterDone = await getAppDataFlag(db, STAGE3_STARTER_EXERCISES_FLAG);
+  if (starterDone === '1') {
+    return;
+  }
+
   for (const definition of STARTER_EXERCISES) {
     const existing = await getExerciseByCatalogKey(db, definition.catalogKey);
     if (existing) {

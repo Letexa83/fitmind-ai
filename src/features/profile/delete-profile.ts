@@ -1,32 +1,53 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { deleteAllBodyMeasurements } from '@/database/repositories/measurements-repository';
+import { setAppDataFlag } from '@/database/repositories/app-data-flags-repository';
 import { deleteAllUserProfiles } from '@/database/repositories/profile-repository';
+import { STAGE3_STARTER_EXERCISES_FLAG } from '@/database/seeds/stage3-seed';
+import { cleanupSelectedData } from '@/features/catalog/prepare-test-db-cleanup';
+import { nowIsoUtc } from '@/utils/datetime';
 
 /**
- * Область сброса профиля (этап 2).
+ * Сброс профиля = «новый пользователь» с пустым справочником.
  *
- * Удаляет сейчас:
- * - все строки `user_profile`;
- * - все строки `body_measurements` (журнал веса).
+ * Удаляет:
+ * - `user_profile`;
+ * - `body_measurements`;
+ * - программы, циклы, календарь, факт тренировок;
+ * - справочник упражнений/оборудования (включая пользовательские карточки и фото).
+ *
+ * Каталог после сброса не импортируется — его загружают отдельно:
+ * «Настройки → Загрузить каталог».
  *
  * Не удаляет:
  * - `app_settings` (тема, отдых и т.п.);
- * - справочник, программы и расписание этапа 3
- *   (`exercises`, `equipment`, `programs`, `scheduled_workouts` и связанные таблицы).
- *
- * Эти данные не привязаны к строке профиля. Отдельная команда «полный сброс»
- * ещё не согласована. Когда появятся фактические тренировки и фото,
- * их удаление нужно явно добавить сюда же и в текст подтверждения.
+ * - справочник причин изменений расписания.
  */
 export const PROFILE_RESET_SCOPE = [
   'user_profile',
   'body_measurements',
+  'programs',
+  'planning_cycles',
+  'scheduled_workouts',
+  'workout_sessions',
+  'exercises',
+  'equipment',
 ] as const;
 
 export async function deleteProfileData(db: SQLiteDatabase): Promise<void> {
-  await db.withTransactionAsync(async () => {
-    await deleteAllUserProfiles(db);
-    await deleteAllBodyMeasurements(db);
+  await cleanupSelectedData(db, {
+    trainingData: true,
+    catalogData: true,
+    bodyMeasurements: true,
   });
+  await deleteAllUserProfiles(db);
+
+  // Очистка снимает флаги сида/импорта. Ставим флаг стартовых 12 упражнений,
+  // чтобы при следующем запуске migrate не заполнил пустой справочник мини-сидом.
+  // Полный каталог пользователь загружает вручную из меню.
+  await setAppDataFlag(db, STAGE3_STARTER_EXERCISES_FLAG, '1', nowIsoUtc());
+
+  const fkRows = await db.getAllAsync<{ table: string; rowid: number }>('PRAGMA foreign_key_check');
+  if (fkRows.length > 0) {
+    throw new Error(`Сброс профиля нарушил внешние ключи (${fkRows.length}).`);
+  }
 }

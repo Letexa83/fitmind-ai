@@ -19,8 +19,17 @@ export function describePlanParams(params: PlanLoadParams): string {
     }
     return parts.join(', ');
   }
-  const minutes = Math.max(1, Math.round(params.durationSeconds / 60));
-  return `${minutes} мин, уровень ${params.resistanceLevel}`;
+  const parts: string[] = [];
+  if (params.distanceMeters != null) {
+    parts.push(`${formatKg(params.distanceMeters / 1000)} км`);
+  }
+  if (params.durationSeconds != null) {
+    parts.push(`${Math.max(1, Math.round(params.durationSeconds / 60))} мин`);
+  }
+  if (params.resistanceLevel != null) {
+    parts.push(`уровень ${params.resistanceLevel}`);
+  }
+  return parts.length > 0 ? parts.join(', ') : 'вело';
 }
 
 function formatKg(value: number): string {

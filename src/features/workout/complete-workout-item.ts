@@ -9,7 +9,10 @@ import {
 import { getWorkoutSession } from '@/database/repositories/workout-sessions-repository';
 import { appendWorkoutSessionEvent } from '@/database/repositories/workout-session-events-repository';
 import { cardioActualParamsSchema } from '@/domain/workout/cardio-params';
-import { resolveCardioItemCompletionStatus } from '@/domain/workout/cardio-completion';
+import {
+  buildCardioCompletionProgress,
+  resolveCardioItemCompletionStatus,
+} from '@/domain/workout/cardio-completion';
 import type { WorkoutItem } from '@/domain/workout/schemas';
 import { createId } from '@/utils/id';
 import { nowIsoUtc } from '@/utils/datetime';
@@ -18,6 +21,7 @@ import { nowIsoUtc } from '@/utils/datetime';
  * Явное завершение упражнения.
  * Не отмечает невыполненные подходы как выполненные.
  * Для кардио: CONFIRMED факт обязателен; COMPLETED/PARTIAL — по соответствию плану.
+ * Повторный вызов после правки факта пересчитывает статус (в т.ч. с COMPLETED → PARTIAL и обратно).
  */
 export async function completeWorkoutItem(
   db: SQLiteDatabase,
@@ -28,7 +32,7 @@ export async function completeWorkoutItem(
   if (!item) {
     throw new Error('Упражнение сессии не найдено.');
   }
-  if (item.status === 'COMPLETED' || item.status === 'SKIPPED' || item.status === 'REPLACED') {
+  if (item.status === 'SKIPPED' || item.status === 'REPLACED') {
     return item;
   }
 
@@ -44,6 +48,9 @@ export async function completeWorkoutItem(
   };
 
   if (item.loadKind === 'strength') {
+    if (item.status === 'COMPLETED') {
+      return item;
+    }
     const sets = await listStrengthSetsByWorkoutItem(db, item.id);
     const working = sets.filter((set) => set.setType === 'WORKING');
     const confirmedWorking = working.filter((set) => set.status === 'CONFIRMED');
@@ -75,14 +82,28 @@ export async function completeWorkoutItem(
       planParamsJson: item.planParamsJson,
       actual,
     });
+    const progress = buildCardioCompletionProgress({
+      planParamsJson: item.planParamsJson,
+      actual,
+    });
     payload = {
       ...payload,
       status: nextStatus,
+      previousStatus: item.status,
       cardioSessionId: cardio.id,
       loadKind: item.loadKind,
+      completionPercent: progress.completionPercent,
+      durationDeviationSeconds: progress.durationDeviationSeconds,
+      primaryMetric: progress.primaryMetric,
+      actualDistanceMeters: progress.actualDistanceMeters,
+      planDistanceMeters: progress.planDistanceMeters,
     };
   } else {
     throw new Error('Неизвестный тип упражнения.');
+  }
+
+  if (item.status === nextStatus) {
+    return item;
   }
 
   let updated = item;

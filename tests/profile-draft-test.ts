@@ -42,6 +42,7 @@ describe('профиль из черновика', () => {
   test('profileToDraft копирует поля без метаданных', () => {
     const draft = {
       ...createStarterProfileDraft(),
+      displayName: 'Алексей',
       currentWeightKg: 100,
       targetWeightKg: null,
     };
@@ -49,9 +50,19 @@ describe('профиль из черновика', () => {
     const back = profileToDraft(profile);
 
     expect(back.age).toBe(profile.age);
+    expect(back.displayName).toBe('Алексей');
     expect(back.currentWeightKg).toBe(profile.currentWeightKg);
     expect(back.goals).toEqual(profile.goals);
     expect(back).not.toHaveProperty('id');
+  });
+
+  test('пустое имя сохраняется как null', () => {
+    const profile = buildProfileFromDraft({
+      ...createStarterProfileDraft(),
+      displayName: '   ',
+      currentWeightKg: 90,
+    });
+    expect(profile.displayName).toBeNull();
   });
 
   test('вес округляется до одного знака', () => {

@@ -47,6 +47,17 @@ export function ProfileBasicsFields({
   return (
     <>
       <FormField
+        label="Имя"
+        value={draft.displayName ?? ''}
+        placeholder="Как к вам обращаться"
+        helperText="Необязательно. Если указать — появится приветствие на экране «Сегодня»."
+        error={errors.displayName}
+        autoCapitalize="words"
+        onChangeText={(value) =>
+          onPatchDraft({ displayName: value.length === 0 ? null : value })
+        }
+      />
+      <FormField
         label="Возраст"
         value={String(draft.age || '')}
         keyboardType="numeric"

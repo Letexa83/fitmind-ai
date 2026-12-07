@@ -21,6 +21,7 @@ import {
 import { SWIM_STROKE_LABEL, type SwimStroke } from '@/domain/programs/constants';
 import { planLoadParamsSchema } from '@/domain/programs/load-params';
 import type { CardioInterval, CardioSession } from '@/domain/workout/schemas';
+import { CardioProgressRow } from '@/components/workout/cardio-progress-row';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import { createId } from '@/utils/id';
 
@@ -147,19 +148,35 @@ export function CardioSwimmingPanel(props: CardioSwimmingPanelProps) {
     setPoolLength(pool);
     setCustomPool(pool !== 25 && pool !== 50);
     setCustomPoolText(String(pool));
-    setInputMode(draft.distanceInputMode);
+    const plan = planLoadParamsSchema.safeParse(JSON.parse(planParamsJson));
+    const planSwim = plan.success && plan.data.kind === 'swimming' ? plan.data : null;
+    const exactPlanLengths =
+      planSwim &&
+      planSwim.poolLengthMeters > 0 &&
+      planSwim.distanceMeters % planSwim.poolLengthMeters === 0
+        ? planSwim.distanceMeters / planSwim.poolLengthMeters
+        : null;
+
+    // PLANNED + кратный план: префилл «Дорожки», чтобы 20×25 не вводили как 20 м.
+    const preferLengths =
+      cardio.status === 'PLANNED' &&
+      draft.distanceMeters == null &&
+      draft.poolLengths == null &&
+      exactPlanLengths != null;
+
+    setInputMode(preferLengths ? 'lengths' : draft.distanceInputMode);
     setDistanceText(draft.distanceMeters != null ? String(Math.round(draft.distanceMeters)) : '');
-    setLengthsText(draft.poolLengths != null ? String(draft.poolLengths) : '');
+    setLengthsText(
+      draft.poolLengths != null
+        ? String(draft.poolLengths)
+        : preferLengths && exactPlanLengths != null
+          ? String(exactPlanLengths)
+          : '',
+    );
     const duration = draft.durationSeconds ?? null;
     setMinutesText(duration != null ? String(Math.floor(duration / 60)) : '');
     setSecondsText(duration != null ? String(duration % 60) : '0');
-    setStroke(
-      draft.stroke ??
-        (() => {
-          const plan = planLoadParamsSchema.safeParse(JSON.parse(planParamsJson));
-          return plan.success && plan.data.kind === 'swimming' ? plan.data.stroke : null;
-        })(),
-    );
+    setStroke(draft.stroke ?? planSwim?.stroke ?? null);
     const active = draft.activeDurationSeconds;
     setActiveMinText(active != null ? String(Math.floor(active / 60)) : '');
     setActiveSecText(active != null ? String(active % 60) : '');
@@ -173,7 +190,12 @@ export function CardioSwimmingPanel(props: CardioSwimmingPanelProps) {
     setSegmentsOpen(cardio.totalsSource === 'SEGMENTS' || intervals.length > 0);
     setError(null);
 
-    if (cardio.status === 'PLANNED' && draft.distanceMeters == null && planDistance != null) {
+    if (
+      cardio.status === 'PLANNED' &&
+      draft.distanceMeters == null &&
+      !preferLengths &&
+      planDistance != null
+    ) {
       setDistanceText(String(planDistance));
     }
   }, [cardio, intervals, planParamsJson, planDistance, preferredPoolLengthMeters]);
@@ -360,6 +382,41 @@ export function CardioSwimmingPanel(props: CardioSwimmingPanelProps) {
           {planLabel}
         </Text>
       </View>
+
+      {(() => {
+        const parsed = swimmingActualParamsSchema.safeParse(
+          JSON.parse(cardio.actualParamsJson),
+        );
+        const live: SwimmingActualParams | null =
+          typeof distanceMeters === 'number' && !Number.isNaN(distanceMeters)
+            ? {
+                kind: 'swimming',
+                poolLengthMeters: effectivePool > 0 ? effectivePool : 25,
+                distanceInputMode: inputMode,
+                poolLengths:
+                  inputMode === 'lengths'
+                    ? Number.parseInt(lengthsText || '0', 10)
+                    : null,
+                distanceMeters,
+                durationSeconds:
+                  typeof durationSeconds === 'number' && !Number.isNaN(durationSeconds)
+                    ? durationSeconds
+                    : null,
+                activeDurationSeconds: null,
+                stroke,
+                intensity: null,
+                avgHeartRate: null,
+                maxHeartRate: null,
+                stopCount: null,
+                comment: null,
+              }
+            : parsed.success
+              ? parsed.data
+              : null;
+        return live ? (
+          <CardioProgressRow planParamsJson={planParamsJson} actual={live} />
+        ) : null;
+      })()}
 
       {previousLabel ? (
         <Text variant="bodySmall" style={{ color: palette.textMuted }}>

@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Dialog, Portal, SegmentedButtons, Text } from 'react-native-paper';
+import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 
-import { ExerciseIcon } from '@/components/exercise-icon';
 import { FormField } from '@/components/form-field';
 import { OptionChips } from '@/components/option-chips';
 import { listEquipmentForExercise } from '@/database/repositories/equipment-repository';
-import { getExercise, listExercises } from '@/database/repositories/exercises-repository';
+import { getExercise } from '@/database/repositories/exercises-repository';
 import type { Equipment } from '@/domain/equipment/schemas';
 import type { Exercise } from '@/domain/exercises/schemas';
 import {
@@ -17,15 +17,16 @@ import {
   type TreadmillMode,
 } from '@/domain/programs/constants';
 import type { WorkoutTemplateItem } from '@/domain/programs/schemas';
-import { addExerciseToDraftDay, updateDraftDayItem } from '@/features/programs/draft-days';
+import { updateDraftDayItem } from '@/features/programs/draft-days';
 import {
   buildPlanParams,
-  emptyPlanParamForm,
   planParamFormFromParams,
   type PlanParamForm,
 } from '@/features/programs/plan-param-form';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
+import { useCatalogCreateBridgeStore } from '@/stores/catalog-create-bridge-store';
 import { errorMessage } from '@/utils/error-message';
+import { appHref } from '@/utils/route-params';
 
 const STROKE_OPTIONS = Object.entries(SWIM_STROKE_LABEL).map(([id, label]) => ({ id, label }));
 const TREADMILL_MODE_OPTIONS = Object.entries(TREADMILL_MODE_LABEL).map(([id, label]) => ({
@@ -40,62 +41,55 @@ type TemplateItemDialogProps = {
   onSaved: () => void;
 };
 
+/** Только правка параметров уже добавленного упражнения. Подбор — полноэкранный /exercises/pick. */
 export function TemplateItemDialog({
-  templateId,
   editing,
   onDismiss,
   onSaved,
 }: TemplateItemDialogProps) {
   const db = useSQLiteContext();
   const { palette } = useResolvedTheme();
-  const visible = templateId !== null;
-  const [exercises, setExercises] = useState<Exercise[]>([]);
-  const [query, setQuery] = useState('');
+  const visible = editing !== null;
   const [exercise, setExercise] = useState<Exercise | null>(null);
   const [equipment, setEquipment] = useState<Equipment[]>([]);
   const [equipmentId, setEquipmentId] = useState<string | null>(null);
   const [form, setForm] = useState<PlanParamForm | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [awaitingCreate, setAwaitingCreate] = useState(false);
+  const takeLastCreatedEquipmentId = useCatalogCreateBridgeStore(
+    (state) => state.takeLastCreatedEquipmentId,
+  );
+
+  const reloadEquipment = useCallback(async () => {
+    if (!editing) {
+      return;
+    }
+    const linked = await listEquipmentForExercise(db, editing.exerciseId);
+    setEquipment(linked.filter((item) => !item.isArchived));
+  }, [db, editing]);
 
   useEffect(() => {
-    if (!visible) {
+    if (!editing) {
       return;
     }
     let cancelled = false;
 
     async function open() {
-      if (editing) {
-        const current = await getExercise(db, editing.exerciseId);
-        if (!current) {
-          throw new Error('Упражнение для этого элемента не найдено.');
-        }
-        const linked = await listEquipmentForExercise(db, current.id);
-        if (cancelled) {
-          return;
-        }
-        setError(null);
-        setQuery('');
-        setBusy(false);
-        setExercise(current);
-        setExercises([]);
-        setEquipment(linked.filter((item) => !item.isArchived));
-        setEquipmentId(editing.equipmentId);
-        setForm(planParamFormFromParams(editing.params));
-      } else {
-        const rows = await listExercises(db);
-        if (cancelled) {
-          return;
-        }
-        setError(null);
-        setQuery('');
-        setBusy(false);
-        setExercise(null);
-        setExercises(rows);
-        setEquipment([]);
-        setEquipmentId(null);
-        setForm(null);
+      const current = await getExercise(db, editing!.exerciseId);
+      if (!current) {
+        throw new Error('Упражнение для этого элемента не найдено.');
       }
+      const linked = await listEquipmentForExercise(db, current.id);
+      if (cancelled) {
+        return;
+      }
+      setError(null);
+      setBusy(false);
+      setExercise(current);
+      setEquipment(linked.filter((item) => !item.isArchived));
+      setEquipmentId(editing!.equipmentId);
+      setForm(planParamFormFromParams(editing!.params));
     }
 
     void open().catch((loadError) => {
@@ -108,34 +102,36 @@ export function TemplateItemDialog({
     return () => {
       cancelled = true;
     };
-  }, [db, editing, visible]);
+  }, [db, editing]);
 
-  async function pickExercise(next: Exercise) {
-    setError(null);
-    setExercise(next);
-    setForm(emptyPlanParamForm(next));
-    setEquipmentId(null);
-    const linked = await listEquipmentForExercise(db, next.id);
-    setEquipment(linked.filter((item) => !item.isArchived));
-  }
+  useFocusEffect(
+    useCallback(() => {
+      if (!editing || !awaitingCreate) {
+        return;
+      }
+      const createdId = takeLastCreatedEquipmentId();
+      setAwaitingCreate(false);
+      void reloadEquipment()
+        .then(() => {
+          if (createdId) {
+            setEquipmentId(createdId);
+          }
+        })
+        .catch((loadError: unknown) => {
+          setError(errorMessage(loadError));
+        });
+    }, [editing, awaitingCreate, reloadEquipment, takeLastCreatedEquipmentId]),
+  );
 
   async function save() {
-    if (!templateId || !exercise || !form) {
+    if (!editing || !exercise || !form) {
       return;
     }
     setBusy(true);
     setError(null);
     try {
       const params = buildPlanParams(exercise, form);
-      if (editing) {
-        await updateDraftDayItem(db, editing, { equipmentId, params });
-      } else {
-        await addExerciseToDraftDay(db, templateId, {
-          exerciseId: exercise.id,
-          equipmentId,
-          params,
-        });
-      }
+      await updateDraftDayItem(db, editing, { equipmentId, params });
       onSaved();
     } catch (saveError) {
       setError(errorMessage(saveError));
@@ -144,9 +140,6 @@ export function TemplateItemDialog({
     }
   }
 
-  const filtered = exercises.filter((item) =>
-    item.name.toLocaleLowerCase('ru-RU').includes(query.trim().toLocaleLowerCase('ru-RU')),
-  );
   const equipmentOptions = [
     { id: 'none', label: 'Без тренажёра' },
     ...equipment.map((item) => ({ id: item.id, label: item.name })),
@@ -155,40 +148,14 @@ export function TemplateItemDialog({
   return (
     <Portal>
       <Dialog visible={visible} onDismiss={onDismiss}>
-        <Dialog.Title>{editing ? 'Параметры упражнения' : 'Упражнение в день'}</Dialog.Title>
+        <Dialog.Title>Параметры упражнения</Dialog.Title>
         <Dialog.ScrollArea style={styles.scrollArea}>
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-            {!exercise && !editing ? (
-              <>
-                <FormField label="Поиск" value={query} onChangeText={setQuery} autoCapitalize="sentences" />
-                {filtered.map((item) => (
-                  <Button
-                    key={item.id}
-                    mode="outlined"
-                    icon={() => (
-                      <ExerciseIcon iconKey={item.iconKey} size={18} color={palette.primary} />
-                    )}
-                    onPress={() => void pickExercise(item)}>
-                    {item.name}
-                  </Button>
-                ))}
-                {filtered.length === 0 ? (
-                  <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-                    Нет упражнений по этому запросу.
-                  </Text>
-                ) : null}
-              </>
-            ) : null}
             {exercise && form ? (
               <>
                 <Text variant="titleMedium" style={{ color: palette.text }}>
                   {exercise.name}
                 </Text>
-                {!editing ? (
-                  <Button mode="text" onPress={() => setExercise(null)}>
-                    Выбрать другое
-                  </Button>
-                ) : null}
                 {equipment.length > 0 ? (
                   <OptionChips
                     title="Тренажёр"
@@ -198,9 +165,20 @@ export function TemplateItemDialog({
                   />
                 ) : (
                   <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-                    К упражнению пока не привязан тренажёр. Его можно добавить в карточке упражнения.
+                    К упражнению пока не привязан тренажёр.
                   </Text>
                 )}
+                <Button
+                  mode="outlined"
+                  compact
+                  onPress={() => {
+                    setAwaitingCreate(true);
+                    router.push(
+                      appHref(`/equipment/new?exerciseId=${exercise.id}&returnTo=back`),
+                    );
+                  }}>
+                  Создать тренажёр
+                </Button>
                 <ParamFields exercise={exercise} form={form} onChange={setForm} />
               </>
             ) : null}
@@ -212,7 +190,7 @@ export function TemplateItemDialog({
           </ScrollView>
         </Dialog.ScrollArea>
         <Dialog.Actions>
-          <Button onPress={onDismiss}>Закрыть</Button>
+          <Button onPress={onDismiss}>Отмена</Button>
           {exercise && form ? (
             <Button loading={busy} disabled={busy} onPress={() => void save()}>
               Сохранить
@@ -297,28 +275,24 @@ function ParamFields({
           value={form.durationMinutes}
           onChangeText={(durationMinutes) => onChange({ ...form, durationMinutes })}
           keyboardType="numeric"
-          helperText="Можно оставить пустым, если задана дистанция."
         />
         <FormField
           label="Дистанция, км"
           value={form.treadmillDistanceKm}
           onChangeText={(treadmillDistanceKm) => onChange({ ...form, treadmillDistanceKm })}
           keyboardType="decimal"
-          helperText="Можно оставить пустым, если задано время."
         />
         <FormField
           label="Наклон, %"
           value={form.treadmillIncline}
           onChangeText={(treadmillIncline) => onChange({ ...form, treadmillIncline })}
           keyboardType="decimal"
-          helperText="Необязательно. 0 — допустимое значение."
         />
         <FormField
           label="Целевая скорость, км/ч"
           value={form.treadmillTargetSpeed}
           onChangeText={(treadmillTargetSpeed) => onChange({ ...form, treadmillTargetSpeed })}
           keyboardType="decimal"
-          helperText="Необязательно."
         />
       </View>
     );
@@ -351,7 +325,6 @@ function ParamFields({
         keyboardType="decimal"
         helperText="Можно оставить пустым."
       />
-      <Text variant="labelLarge">Отдых (как в программе, если пусто)</Text>
       <FormField
         label="После рабочего, сек"
         value={form.restSeconds}
@@ -359,11 +332,6 @@ function ParamFields({
           onChange({ ...form, restSeconds: restSeconds.replace(/\D/g, '') })
         }
         keyboardType="numeric"
-        helperText={
-          exercise.recommendedRestSeconds !== null
-            ? `Справочник: ${exercise.recommendedRestSeconds} с`
-            : 'Пусто = настройки программы'
-        }
       />
       <FormField
         label="После разминки, сек"
@@ -372,9 +340,7 @@ function ParamFields({
           onChange({ ...form, warmupRestSeconds: warmupRestSeconds.replace(/\D/g, '') })
         }
         keyboardType="numeric"
-        helperText="Пусто = настройки программы"
       />
-      <Text variant="labelLarge">Автозапуск таймера</Text>
       <SegmentedButtons
         value={form.autoStartRest}
         onValueChange={(autoStartRest) =>

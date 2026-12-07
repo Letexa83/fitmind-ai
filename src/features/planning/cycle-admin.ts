@@ -6,10 +6,6 @@ import {
   updatePlanningCycle,
 } from '@/database/repositories/planning-cycles-repository';
 import {
-  listScheduleEventReasons,
-  listScheduleEvents,
-} from '@/database/repositories/schedule-events-repository';
-import {
   deleteScheduledWorkout,
   listScheduledWorkouts,
   listScheduledWorkoutsByCycle,
@@ -19,22 +15,12 @@ import { getProgram, listPrograms } from '@/database/repositories/programs-repos
 import type { PlanningCycle } from '@/domain/planning/schemas';
 import { scheduledWorkoutSchema } from '@/domain/schedule/schemas';
 import { appendScheduleEvent } from '@/features/schedule/event-draft';
-import { countSessionsForCycle } from '@/features/workout/protect-history';
+import {
+  countSessionsForCycle,
+  purgeWorkoutSessionsWhere,
+} from '@/features/workout/protect-history';
 import { formatDisplayDate } from '@/utils/display-date';
 import { nowIsoUtc, toLocalDateString } from '@/utils/datetime';
-
-const SIGNIFICANT_EVENT_TYPES = new Set([
-  'CANCELLED',
-  'RESCHEDULED',
-  'RESTORED',
-  'REASON_UPDATED',
-  'STARTED',
-  'COMPLETED',
-  'PARTIALLY_COMPLETED',
-  'ABANDONED',
-  'REOPENED',
-  'MANUAL_RESULT_ENTERED',
-]);
 
 export type CycleStats = {
   cycle: PlanningCycle;
@@ -115,67 +101,29 @@ export async function assessCycleDeletion(
     throw new Error('Тренировочный цикл не найден.');
   }
   const workouts = await listScheduledWorkoutsByCycle(db, cycleId);
-  const reasons: string[] = [];
-  let significantHistory = false;
-  let technicalEventCount = 0;
-
+  /**
+   * Блокируем удаление только при живом факте (сессии ≠ DISCARDED).
+   * Календарные статусы/события без факта не мешают — слоты удаляются вместе с циклом.
+   */
   const factSessions = await countSessionsForCycle(db, cycleId);
   if (factSessions > 0) {
     return {
       canDelete: false,
-      reasons: [`Есть фактические тренировки (${factSessions}).`],
+      reasons: [
+        `Есть фактические тренировки (${factSessions}). Сначала удалите или аннулируйте их.`,
+      ],
       workoutCount: workouts.length,
       technicalEventCount: 0,
       significantHistory: true,
     };
   }
 
-  for (const workout of workouts) {
-    if (
-      workout.status === 'IN_PROGRESS' ||
-      workout.status === 'COMPLETED' ||
-      workout.status === 'PARTIALLY_COMPLETED' ||
-      workout.status === 'ABANDONED'
-    ) {
-      significantHistory = true;
-      reasons.push('Есть начатые или завершённые тренировки.');
-      break;
-    }
-    if (workout.isRescheduled) {
-      significantHistory = true;
-      reasons.push('Есть пользовательские переносы.');
-      break;
-    }
-    if (workout.status === 'CANCELLED') {
-      significantHistory = true;
-      reasons.push('Есть пользовательские отмены.');
-      break;
-    }
-    const events = await listScheduleEvents(db, workout.id);
-    for (const event of events) {
-      if (SIGNIFICANT_EVENT_TYPES.has(event.eventType)) {
-        const eventReasons = await listScheduleEventReasons(db, event.id);
-        if (event.eventType === 'MARKED_MISSED' && eventReasons.length === 0) {
-          technicalEventCount += 1;
-          continue;
-        }
-        significantHistory = true;
-        reasons.push('Есть значимые события истории календаря.');
-        break;
-      }
-      technicalEventCount += 1;
-    }
-    if (significantHistory) {
-      break;
-    }
-  }
-
   return {
-    canDelete: !significantHistory,
-    reasons: significantHistory ? reasons : [],
+    canDelete: true,
+    reasons: [],
     workoutCount: workouts.length,
-    technicalEventCount,
-    significantHistory,
+    technicalEventCount: 0,
+    significantHistory: false,
   };
 }
 
@@ -196,6 +144,7 @@ export async function deleteCycleCompletely(
 
   let deletedWorkouts = 0;
   await db.withTransactionAsync(async () => {
+    await purgeWorkoutSessionsWhere(db, 'planning_cycle_id = ?', cycleId);
     const workouts = await listScheduledWorkoutsByCycle(db, cycleId);
     for (const workout of workouts) {
       await deleteScheduledWorkout(db, workout.id);

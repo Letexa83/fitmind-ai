@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Dialog, Portal, Text } from 'react-native-paper';
 import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -23,6 +23,10 @@ import {
 import type { Exercise } from '@/domain/exercises/schemas';
 import type { ExercisePhoto } from '@/domain/media/schemas';
 import { MUSCLE_GROUP_OPTIONS } from '@/domain/profile/constants';
+import {
+  assessExerciseDeletion,
+  deleteUnusedExercise,
+} from '@/features/catalog/catalog-entity-delete';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import { nowIsoUtc } from '@/utils/datetime';
 import { errorMessage } from '@/utils/error-message';
@@ -116,6 +120,47 @@ export default function ExerciseDetailScreen() {
     }
   }
 
+  function confirmDelete() {
+    if (!exercise) {
+      return;
+    }
+    void (async () => {
+      try {
+        const assessment = await assessExerciseDeletion(db, exercise.id);
+        if (!assessment.canDelete) {
+          Alert.alert(
+            'Удаление недоступно',
+            `${assessment.reasons.join(' ')}\nМожно отправить упражнение в архив.`,
+          );
+          return;
+        }
+        Alert.alert(
+          'Удалить упражнение?',
+          `«${exercise.name}» будет удалено без восстановления. Связи с тренажёрами и фото тоже снимутся.`,
+          [
+            { text: 'Отмена', style: 'cancel' },
+            {
+              text: 'Удалить',
+              style: 'destructive',
+              onPress: () => {
+                void (async () => {
+                  try {
+                    await deleteUnusedExercise(db, exercise.id);
+                    router.back();
+                  } catch (error) {
+                    setMessage(errorMessage(error));
+                  }
+                })();
+              },
+            },
+          ],
+        );
+      } catch (error) {
+        setMessage(errorMessage(error));
+      }
+    })();
+  }
+
   if (missing || !exercise) {
     return (
       <View style={[styles.screen, { backgroundColor: palette.background }]}>
@@ -192,6 +237,9 @@ export default function ExerciseDetailScreen() {
             {exercise.isArchived ? 'Вернуть из архива' : 'В архив'}
           </Button>
         </View>
+        <Button mode="outlined" textColor={palette.error} onPress={confirmDelete}>
+          Удалить упражнение
+        </Button>
         <Text variant="titleMedium" style={{ color: palette.text }}>
           Тренажёры
         </Text>
@@ -222,7 +270,9 @@ export default function ExerciseDetailScreen() {
         </Button>
         <Button
           mode="contained"
-          onPress={() => router.push(appHref(`/equipment/new?exerciseId=${exercise.id}`))}>
+          onPress={() =>
+            router.push(appHref(`/equipment/new?exerciseId=${exercise.id}&returnTo=back`))
+          }>
           Новый тренажёр
         </Button>
         {message ? (
@@ -250,6 +300,13 @@ export default function ExerciseDetailScreen() {
             </ScrollView>
           </Dialog.ScrollArea>
           <Dialog.Actions>
+            <Button
+              onPress={() => {
+                setLinkOpen(false);
+                router.push(appHref(`/equipment/new?exerciseId=${exercise.id}&returnTo=back`));
+              }}>
+              Создать тренажёр
+            </Button>
             <Button onPress={() => setLinkOpen(false)}>Закрыть</Button>
           </Dialog.Actions>
         </Dialog>

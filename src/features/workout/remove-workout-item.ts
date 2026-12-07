@@ -29,9 +29,10 @@ import { nowIsoUtc } from '@/utils/datetime';
 
 /**
  * Можно ли убрать упражнение из сессии целиком.
- * - PLANNED cardio_session — не факт, не блокирует.
- * - Ошибочно добавленное (ADDED) можно убрать даже после подтверждения.
- * - Плановые / замены с CONFIRMED фактом — только skip, не hard-delete.
+ * - REPLACED нельзя (сначала удалите замену).
+ * - PLANNED cardio — не факт, не блокирует.
+ * - С CONFIRMED фактом тоже можно: результат уйдёт только из этой сессии
+ *   (программа и календарь не меняются); UI показывает усиленное предупреждение.
  */
 export function canHardRemoveWorkoutItem(input: {
   addSource: WorkoutItem['addSource'];
@@ -39,13 +40,10 @@ export function canHardRemoveWorkoutItem(input: {
   hasConfirmedStrength: boolean;
   hasConfirmedCardio: boolean;
 }): boolean {
-  if (input.itemStatus === 'REPLACED') {
-    return false;
-  }
-  if (input.addSource === 'ADDED') {
-    return true;
-  }
-  return !input.hasConfirmedStrength && !input.hasConfirmedCardio;
+  void input.addSource;
+  void input.hasConfirmedStrength;
+  void input.hasConfirmedCardio;
+  return input.itemStatus !== 'REPLACED';
 }
 
 export function removeWorkoutItemWarning(input: {
@@ -55,10 +53,16 @@ export function removeWorkoutItemWarning(input: {
   exerciseName: string;
 }): { title: string; message: string } {
   const hasFact = input.hasConfirmedStrength || input.hasConfirmedCardio;
-  if (input.addSource === 'ADDED' && hasFact) {
+  if (hasFact) {
+    const sourceHint =
+      input.addSource === 'ADDED'
+        ? 'добавлено вручную'
+        : input.addSource === 'REPLACEMENT'
+          ? 'является заменой'
+          : 'из плана';
     return {
       title: 'Удалить вместе с результатом?',
-      message: `«${input.exerciseName}» добавлено вручную. Подтверждённый результат этого блока будет удалён из тренировки.`,
+      message: `«${input.exerciseName}» ${sourceHint}. Подтверждённый результат этого блока будет удалён из тренировки. Программа и календарь не изменятся.`,
     };
   }
   return {
@@ -100,7 +104,7 @@ export async function removeWorkoutItemFromSession(
     })
   ) {
     throw new Error(
-      'Есть подтверждённый плановый результат. Удаление недоступно — пропустите упражнение или оставьте его.',
+      'Это упражнение уже заменено. Удалите сначала заменяющий блок.',
     );
   }
 
@@ -120,7 +124,7 @@ export async function removeWorkoutItemFromSession(
       await deleteStrengthSet(db, set.id);
     }
 
-    // PLANNED и CONFIRMED (только для ADDED) — удаляем сессию и интервалы.
+    // PLANNED и CONFIRMED — удаляем кардиосессию и интервалы вместе с item.
     if (cardio) {
       await deleteCardioIntervalsBySession(db, cardio.id);
       await deleteCardioSession(db, cardio.id);

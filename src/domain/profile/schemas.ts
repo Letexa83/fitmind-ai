@@ -59,8 +59,21 @@ export const goalSelectionSchema = z.object({
   priority: z.number().int().min(1).max(7),
 });
 
+const displayNameSchema = z
+  .string()
+  .max(40)
+  .nullable()
+  .transform((value) => {
+    if (value == null) {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? null : trimmed;
+  });
+
 const userProfileObjectSchema = z.object({
   id: z.string().uuid(),
+  displayName: displayNameSchema,
   age: z.number().int().min(14).max(100),
   heightCm: z.number().min(120).max(250),
   currentWeightKg: weightKgSchema,

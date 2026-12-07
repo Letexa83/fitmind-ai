@@ -15,7 +15,7 @@ import {
 } from '@/features/exercises/exercise-draft';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import { errorMessage } from '@/utils/error-message';
-import { oneParam } from '@/utils/route-params';
+import { appHref, oneParam } from '@/utils/route-params';
 
 export default function EditExerciseScreen() {
   const db = useSQLiteContext();
@@ -80,6 +80,15 @@ export default function EditExerciseScreen() {
       )}
       {draft ? (
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+          {exerciseId ? (
+            <Button
+              mode="outlined"
+              onPress={() =>
+                router.push(appHref(`/equipment/new?exerciseId=${exerciseId}&returnTo=back`))
+              }>
+              Создать тренажёр
+            </Button>
+          ) : null}
           {message ? (
             <Text variant="bodyMedium" style={{ color: palette.error }}>
               {message}

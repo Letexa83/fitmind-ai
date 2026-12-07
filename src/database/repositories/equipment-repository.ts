@@ -8,9 +8,11 @@ import {
 } from '@/domain/equipment/schemas';
 import { parseJsonValue, parseStoredRow, toDbFlag } from '@/database/repositories/row-parse';
 import { rethrowConstraint } from '@/database/repositories/sqlite-errors';
+import { normalizeSearch } from '@/utils/search-normalize';
 
 type EquipmentRow = {
   id: string;
+  catalog_key: string | null;
   name: string;
   manufacturer: string | null;
   model: string | null;
@@ -46,6 +48,7 @@ function mapEquipment(row: EquipmentRow): Equipment {
     equipmentSchema,
     {
       id: row.id,
+      catalogKey: row.catalog_key ?? null,
       name: row.name,
       manufacturer: row.manufacturer,
       model: row.model,
@@ -65,6 +68,17 @@ function mapEquipment(row: EquipmentRow): Equipment {
     },
     'тренажёр',
   );
+}
+
+export async function getEquipmentByCatalogKey(
+  db: SQLiteDatabase,
+  catalogKey: string,
+): Promise<Equipment | null> {
+  const row = await db.getFirstAsync<EquipmentRow>(
+    'SELECT * FROM equipment WHERE catalog_key = ? LIMIT 1',
+    catalogKey,
+  );
+  return row ? mapEquipment(row) : null;
 }
 
 function mapLink(row: LinkRow): ExerciseEquipmentLink {
@@ -106,39 +120,44 @@ export async function listEquipment(
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = await db.getAllAsync<EquipmentRow>(`SELECT * FROM equipment ${where}`);
   const equipment = rows.map(mapEquipment);
-  const needle = options.nameQuery?.trim().toLocaleLowerCase('ru-RU');
+  const needle = normalizeSearch(options.nameQuery);
   const filtered = needle
-    ? equipment.filter((item) => item.name.toLocaleLowerCase('ru-RU').includes(needle))
+    ? equipment.filter((item) => normalizeSearch(item.name).includes(needle))
     : equipment;
   return filtered.sort((left, right) => left.name.localeCompare(right.name, 'ru'));
 }
 
 export async function insertEquipment(db: SQLiteDatabase, equipment: Equipment): Promise<Equipment> {
   const parsed = equipmentSchema.parse(equipment);
-  await db.runAsync(
-    `INSERT INTO equipment (
-      id, name, manufacturer, model, gym_name, location_label, seat_position, backrest_position,
-      handle_settings, weight_min_kg, weight_max_kg, weight_step_kg, available_weights_json,
-      comments, is_archived, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    parsed.id,
-    parsed.name,
-    parsed.manufacturer,
-    parsed.model,
-    parsed.gymName,
-    parsed.locationLabel,
-    parsed.seatPosition,
-    parsed.backrestPosition,
-    parsed.handleSettings,
-    parsed.weightMinKg,
-    parsed.weightMaxKg,
-    parsed.weightStepKg,
-    JSON.stringify(parsed.availableWeightsKg),
-    parsed.comments,
-    toDbFlag(parsed.isArchived),
-    parsed.createdAt,
-    parsed.updatedAt,
-  );
+  try {
+    await db.runAsync(
+      `INSERT INTO equipment (
+        id, catalog_key, name, manufacturer, model, gym_name, location_label, seat_position,
+        backrest_position, handle_settings, weight_min_kg, weight_max_kg, weight_step_kg,
+        available_weights_json, comments, is_archived, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      parsed.id,
+      parsed.catalogKey,
+      parsed.name,
+      parsed.manufacturer,
+      parsed.model,
+      parsed.gymName,
+      parsed.locationLabel,
+      parsed.seatPosition,
+      parsed.backrestPosition,
+      parsed.handleSettings,
+      parsed.weightMinKg,
+      parsed.weightMaxKg,
+      parsed.weightStepKg,
+      JSON.stringify(parsed.availableWeightsKg),
+      parsed.comments,
+      toDbFlag(parsed.isArchived),
+      parsed.createdAt,
+      parsed.updatedAt,
+    );
+  } catch (error) {
+    rethrowConstraint(error, 'Оборудование с таким служебным ключом уже есть.');
+  }
   return parsed;
 }
 
@@ -150,6 +169,9 @@ export async function updateEquipment(db: SQLiteDatabase, equipment: Equipment):
   }
   if (current.createdAt !== parsed.createdAt) {
     throw new Error('Дату создания тренажёра менять нельзя.');
+  }
+  if (current.catalogKey !== parsed.catalogKey) {
+    throw new Error('Служебный ключ тренажёра менять нельзя.');
   }
 
   const result = await db.runAsync(
@@ -195,7 +217,7 @@ export async function deleteEquipment(db: SQLiteDatabase, id: string): Promise<v
     }
     rethrowConstraint(
       error,
-      'Тренажёр используется в программе. Его можно архивировать, но не удалять.',
+      'Тренажёр используется в программе или тренировке. Его можно архивировать, но не удалять.',
     );
   }
 }

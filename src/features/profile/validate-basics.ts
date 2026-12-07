@@ -6,6 +6,7 @@ import {
 
 export type BasicsFieldErrors = Partial<
   Record<
+    | 'displayName'
     | 'age'
     | 'heightCm'
     | 'currentWeightKg'
@@ -43,6 +44,10 @@ export function validateBasicsFields(input: {
     : null;
 
   const errors: BasicsFieldErrors = {};
+  const displayName = draft.displayName?.trim() ?? '';
+  if (displayName.length > 40) {
+    errors.displayName = 'Имя не длиннее 40 символов.';
+  }
 
   if (draft.age < 14 || draft.age > 100) {
     errors.age = 'Укажите возраст от 14 до 100 лет.';
@@ -81,6 +86,7 @@ export function validateBasicsFields(input: {
 
 export function firstBasicsErrorMessage(errors: BasicsFieldErrors): string | null {
   const order: (keyof BasicsFieldErrors)[] = [
+    'displayName',
     'age',
     'heightCm',
     'currentWeightKg',

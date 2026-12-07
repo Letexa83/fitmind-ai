@@ -24,19 +24,13 @@ import { insertWorkoutTemplateItem } from '@/database/repositories/workout-templ
 import type { Program, ProgramVersion } from '@/domain/programs/schemas';
 import { appendScheduleEvent } from '@/features/schedule/event-draft';
 import { ensureFixedHorizon } from '@/features/schedule/ensure-fixed-horizon';
+import {
+  countSessionsForProgram,
+  purgeWorkoutSessionsWhere,
+} from '@/features/workout/protect-history';
 import { formatDisplayDate } from '@/utils/display-date';
 import { createId } from '@/utils/id';
 import { nowIsoUtc, toLocalDateString } from '@/utils/datetime';
-
-const SIGNIFICANT_EVENTS = new Set([
-  'CANCELLED',
-  'MISSED',
-  'RESCHEDULED',
-  'RESTORED',
-  'REASON_UPDATED',
-  'STARTED',
-  'COMPLETED',
-]);
 
 export async function discardProgramDraft(
   db: SQLiteDatabase,
@@ -321,70 +315,22 @@ export async function assessProgramDeletion(
 ): Promise<ProgramHistoryAssessment> {
   const versions = await listProgramVersions(db, programId);
   const workouts = await listScheduledWorkoutsByProgram(db, programId);
-  const reasons: string[] = [];
-  let significantHistory = false;
-
-  const factRow = await db.getFirstAsync<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM workout_sessions
-     WHERE program_id = ? AND status != 'DISCARDED'`,
-    programId,
-  );
-  if ((factRow?.count ?? 0) > 0) {
-    significantHistory = true;
-    reasons.push('Есть фактические тренировочные сессии.');
-  }
-
-  for (const workout of workouts) {
-    if (significantHistory) {
-      break;
-    }
-    if (workout.isRescheduled) {
-      significantHistory = true;
-      reasons.push('Есть перенесённые тренировки.');
-      break;
-    }
-    if (workout.status === 'CANCELLED' || workout.status === 'MISSED') {
-      significantHistory = true;
-      reasons.push('Есть отменённые или пропущенные тренировки.');
-      break;
-    }
-    if (
-      workout.status === 'COMPLETED' ||
-      workout.status === 'PARTIALLY_COMPLETED' ||
-      workout.status === 'ABANDONED' ||
-      workout.status === 'IN_PROGRESS'
-    ) {
-      significantHistory = true;
-      reasons.push('Есть фактические или начатые тренировки.');
-      break;
-    }
-  }
-
-  if (!significantHistory) {
-    const eventRow = await db.getFirstAsync<{ count: number }>(
-      `SELECT COUNT(*) AS count
-       FROM workout_schedule_events e
-       JOIN scheduled_workouts w ON w.id = e.scheduled_workout_id
-       WHERE w.program_id = ?
-         AND e.event_type IN ('CANCELLED','MARKED_MISSED','RESCHEDULED','RESTORED','REASON_UPDATED','STARTED','COMPLETED','PARTIALLY_COMPLETED','ABANDONED','MANUAL_RESULT_ENTERED')`,
-      programId,
-    );
-    if ((eventRow?.count ?? 0) > 0) {
-      significantHistory = true;
-      reasons.push('Есть значимые события истории календаря.');
-    }
-  }
-
-  if (significantHistory && reasons.length === 0) {
-    reasons.push('Обнаружена значимая история.');
-  }
-
+  /**
+   * Блокируем только при живом факте (сессии ≠ DISCARDED).
+   * Календарь без факта удаляется вместе с программой.
+   */
+  const factSessions = await countSessionsForProgram(db, programId);
+  const significantHistory = factSessions > 0;
   return {
     canDelete: !significantHistory,
     versionCount: versions.length,
     scheduledCount: workouts.length,
     significantHistory,
-    reasons,
+    reasons: significantHistory
+      ? [
+          `Есть фактические тренировочные сессии (${factSessions}). Сначала удалите или аннулируйте их, либо архивируйте программу.`,
+        ]
+      : [],
   };
 }
 
@@ -402,9 +348,11 @@ export async function deleteProgramCompletely(
 
   const workouts = await listScheduledWorkoutsByProgram(db, programId);
   await db.withTransactionAsync(async () => {
+    await purgeWorkoutSessionsWhere(db, 'program_id = ?', programId);
     for (const workout of workouts) {
       await deleteScheduledWorkout(db, workout.id);
     }
+    await db.runAsync('DELETE FROM planning_cycles WHERE program_id = ?', programId);
     // Удаление версий каскадом удалит templates/items (ON DELETE CASCADE).
     await db.runAsync('DELETE FROM program_versions WHERE program_id = ?', programId);
     await db.runAsync('DELETE FROM programs WHERE id = ?', programId);
@@ -659,5 +607,3 @@ function buildRescheduleMessage(input: {
   }
   return 'Параметры сохранены. На выбранные дни недели в ближайшем периоде тренировок пока нет — проверьте дни в редакторе программы.';
 }
-
-void SIGNIFICANT_EVENTS;

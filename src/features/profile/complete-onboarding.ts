@@ -19,6 +19,7 @@ export function buildProfileFromDraft(draft: OnboardingDraft, existing?: UserPro
   const timestamp = nowIsoUtc();
   const draftForValidation = {
     ...draft,
+    displayName: draft.displayName?.trim() ? draft.displayName.trim() : null,
     currentWeightKg: draft.currentWeightKg ?? Number.NaN,
     unwantedExercises: normalizeOptionalComment(draft.unwantedExercises),
     loadRestrictions: normalizeOptionalComment(draft.loadRestrictions),

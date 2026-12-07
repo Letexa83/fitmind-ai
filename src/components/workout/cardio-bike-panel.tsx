@@ -11,6 +11,7 @@ import {
 } from '@/domain/workout/cardio-params';
 import type { CardioSession } from '@/domain/workout/schemas';
 import { planLoadParamsSchema } from '@/domain/programs/load-params';
+import { CardioProgressRow } from '@/components/workout/cardio-progress-row';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import { parseWeightInput } from '@/domain/workout/weight-step';
 
@@ -123,8 +124,17 @@ export function CardioBikePanel(props: CardioBikePanelProps) {
     if (!parsed.success || parsed.data.kind !== 'bike') {
       return 'План не задан';
     }
-    const km = parsed.data.distanceMeters / 1000;
-    return `По плану: ${km} км · Уровень ${parsed.data.resistanceLevel}`;
+    const parts: string[] = [];
+    if (parsed.data.distanceMeters != null) {
+      parts.push(`${parsed.data.distanceMeters / 1000} км`);
+    }
+    if (parsed.data.durationSeconds != null) {
+      parts.push(`${Math.round(parsed.data.durationSeconds / 60)} мин`);
+    }
+    if (parsed.data.resistanceLevel != null) {
+      parts.push(`Уровень ${parsed.data.resistanceLevel}`);
+    }
+    return parts.length > 0 ? `По плану: ${parts.join(' · ')}` : 'План не задан';
   }, [planParamsJson]);
 
   const distanceMeters = parseKmToMeters(distanceKmText);
@@ -180,6 +190,13 @@ export function CardioBikePanel(props: CardioBikePanelProps) {
           {planLabel.replace(/^По плану:\s*/, '')}
         </Text>
       </View>
+
+      {bikeActualParamsSchema.safeParse(JSON.parse(cardio.actualParamsJson)).success ? (
+        <CardioProgressRow
+          planParamsJson={planParamsJson}
+          actual={bikeActualParamsSchema.parse(JSON.parse(cardio.actualParamsJson))}
+        />
+      ) : null}
 
       {previousLabel ? (
         <Text variant="bodySmall" style={{ color: palette.textMuted }}>

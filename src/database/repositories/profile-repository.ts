@@ -12,6 +12,7 @@ export class ProfileCorruptError extends Error {
 
 type ProfileRow = {
   id: string;
+  display_name: string | null;
   age: number;
   height_cm: number;
   current_weight_kg: number;
@@ -46,6 +47,7 @@ function mapRow(row: ProfileRow): UserProfile {
   try {
     return userProfileSchema.parse({
       id: row.id,
+      displayName: row.display_name,
       age: row.age,
       heightCm: row.height_cm,
       currentWeightKg: row.current_weight_kg,
@@ -95,12 +97,13 @@ export async function upsertUserProfile(db: SQLiteDatabase, profile: UserProfile
 
   await db.runAsync(
     `INSERT INTO user_profile (
-      id, age, height_cm, current_weight_kg, target_weight_kg, sex, experience_level,
+      id, display_name, age, height_cm, current_weight_kg, target_weight_kg, sex, experience_level,
       workouts_per_week, preferred_duration_minutes, preferred_load_types, goals,
       priority_muscle_groups, excluded_muscle_groups, unwanted_exercises, load_restrictions,
       recovery_notes, available_equipment, ai_comments, onboarding_completed_at, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
+      display_name = excluded.display_name,
       age = excluded.age,
       height_cm = excluded.height_cm,
       current_weight_kg = excluded.current_weight_kg,
@@ -121,6 +124,7 @@ export async function upsertUserProfile(db: SQLiteDatabase, profile: UserProfile
       onboarding_completed_at = excluded.onboarding_completed_at,
       updated_at = excluded.updated_at`,
     parsed.id,
+    parsed.displayName,
     parsed.age,
     parsed.heightCm,
     parsed.currentWeightKg,

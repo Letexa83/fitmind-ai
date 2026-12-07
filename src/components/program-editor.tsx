@@ -1,16 +1,20 @@
 import { useCallback, useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { Button, Text, TextInput } from 'react-native-paper';
-import { Stack, useFocusEffect } from 'expo-router';
+import { Stack, router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 
 import { DateInput } from '@/components/date-input';
-import { ExerciseIcon } from '@/components/exercise-icon';
+import { EntityPhotoThumb } from '@/components/entity-photo-thumb';
 import { FormField } from '@/components/form-field';
 import { ProgramRestPolicySection } from '@/components/program-rest-policy-section';
 import { PublishSyncDialog } from '@/components/publish-sync-dialog';
 import { TemplateItemDialog } from '@/components/template-item-dialog';
 import { getExercise } from '@/database/repositories/exercises-repository';
+import {
+  mapExercisePhotoThumbs,
+  type EntityPhotoThumbInfo,
+} from '@/database/repositories/photo-thumbs-repository';
 import { getProgram } from '@/database/repositories/programs-repository';
 import {
   getDraftProgramVersion,
@@ -45,7 +49,9 @@ import { resolvePlanningHorizonDays } from '@/features/schedule/horizon-plan';
 import { weekdayShortLabel } from '@/features/schedule/local-dates';
 import { advanceFloatingQueue } from '@/features/schedule/schedule-floating';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
+import { useExercisePickerStore } from '@/stores/exercise-picker-store';
 import { errorMessage } from '@/utils/error-message';
+import { appHref } from '@/utils/route-params';
 
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 0];
 
@@ -76,6 +82,9 @@ export function ProgramEditor({ programId }: ProgramEditorProps) {
   const [durationDraft, setDurationDraft] = useState('');
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [iconByExerciseId, setIconByExerciseId] = useState<Record<string, string | null>>({});
+  const [thumbByExerciseId, setThumbByExerciseId] = useState<
+    Record<string, EntityPhotoThumbInfo>
+  >({});
 
   const load = useCallback(async () => {
     setAppSettings(await getAppSettings(db));
@@ -85,6 +94,7 @@ export function ProgramEditor({ programId }: ProgramEditorProps) {
       setDraftTree(null);
       setPublishedTree(null);
       setIconByExerciseId({});
+      setThumbByExerciseId({});
       setLoaded(true);
       return;
     }
@@ -119,6 +129,7 @@ export function ProgramEditor({ programId }: ProgramEditorProps) {
       }),
     );
     setIconByExerciseId(iconMap);
+    setThumbByExerciseId(await mapExercisePhotoThumbs(db, exerciseIds));
     setLoaded(true);
   }, [db, programId]);
 
@@ -388,13 +399,14 @@ export function ProgramEditor({ programId }: ProgramEditorProps) {
           ) : null}
           {template.items.map((item) => (
             <View key={item.id} style={styles.item}>
-              <ExerciseIcon
+              <EntityPhotoThumb
+                relativePath={thumbByExerciseId[item.exerciseId]?.relativePath ?? null}
+                photoCount={thumbByExerciseId[item.exerciseId]?.photoCount ?? 0}
                 iconKey={iconByExerciseId[item.exerciseId] ?? null}
-                size={22}
-                color={palette.primary}
+                size="compact"
               />
               <View style={styles.itemText}>
-                <Text variant="bodyLarge" style={{ color: palette.text }}>
+                <Text variant="bodyLarge" style={{ color: palette.text }} numberOfLines={2}>
                   {item.exerciseNameSnapshot}
                 </Text>
                 <Text variant="bodySmall" style={{ color: palette.textMuted }}>
@@ -424,8 +436,20 @@ export function ProgramEditor({ programId }: ProgramEditorProps) {
           ) : null}
           {editable ? (
             <View style={styles.row}>
-              <Button mode="outlined" disabled={busy} onPress={() => setItemTarget({ templateId: template.id, item: null })}>
-                Добавить упражнение
+              <Button
+                mode="outlined"
+                disabled={busy}
+                onPress={() => {
+                  useExercisePickerStore.getState().clearSelected('program_add');
+                  const dayLabel = template.name;
+                  const programLabel = program?.name ?? 'Программа';
+                  router.push(
+                    appHref(
+                      `/exercises/pick?scenario=program_add&templateId=${template.id}&subtitle=${encodeURIComponent(`${programLabel} • ${dayLabel}`)}`,
+                    ),
+                  );
+                }}>
+                Добавить упражнения
               </Button>
               <Button
                 mode="text"

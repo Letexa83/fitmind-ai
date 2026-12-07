@@ -93,3 +93,57 @@ export async function assertProgramHasNoFactHistory(
     );
   }
 }
+
+/**
+ * Полное удаление сессий (включая DISCARDED) по условию WHERE.
+ * Нужно перед удалением цикла/программы: FK на session/cycle/program — RESTRICT.
+ */
+export async function purgeWorkoutSessionsWhere(
+  db: SQLiteDatabase,
+  whereSql: string,
+  ...params: (string | number)[]
+): Promise<number> {
+  const countRow = await db.getFirstAsync<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM workout_sessions WHERE ${whereSql}`,
+    ...params,
+  );
+  const count = countRow?.count ?? 0;
+  if (count === 0) {
+    return 0;
+  }
+
+  const sessionIds = `SELECT id FROM workout_sessions WHERE ${whereSql}`;
+  const itemIds = `SELECT id FROM workout_items WHERE workout_session_id IN (${sessionIds})`;
+  const cardioIds = `SELECT id FROM cardio_sessions WHERE workout_item_id IN (${itemIds})`;
+
+  await db.runAsync(
+    `DELETE FROM rest_timers WHERE workout_session_id IN (${sessionIds})`,
+    ...params,
+  );
+  await db.runAsync(
+    `DELETE FROM cardio_intervals WHERE cardio_session_id IN (${cardioIds})`,
+    ...params,
+  );
+  await db.runAsync(
+    `DELETE FROM cardio_sessions WHERE workout_item_id IN (${itemIds})`,
+    ...params,
+  );
+  await db.runAsync(
+    `DELETE FROM strength_sets WHERE workout_item_id IN (${itemIds})`,
+    ...params,
+  );
+  await db.runAsync(
+    `DELETE FROM workout_items WHERE workout_session_id IN (${sessionIds})`,
+    ...params,
+  );
+  await db.runAsync(
+    `DELETE FROM workout_session_events WHERE workout_session_id IN (${sessionIds})`,
+    ...params,
+  );
+  await db.runAsync(
+    `DELETE FROM readiness_logs WHERE workout_session_id IN (${sessionIds})`,
+    ...params,
+  );
+  await db.runAsync(`DELETE FROM workout_sessions WHERE ${whereSql}`, ...params);
+  return count;
+}

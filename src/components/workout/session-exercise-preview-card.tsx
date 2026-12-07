@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from 'react-native-paper';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 
+import { EntityPhotoThumb } from '@/components/entity-photo-thumb';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import {
   EXERCISE_STATUS_COLOR,
@@ -15,6 +16,9 @@ type SessionExercisePreviewCardProps = {
   subtitle: string;
   status: UserFacingExerciseStatus;
   onPress: () => void;
+  relativePath?: string | null;
+  photoCount?: number;
+  iconKey?: string | null;
 };
 
 export function SessionExercisePreviewCard({
@@ -22,6 +26,9 @@ export function SessionExercisePreviewCard({
   subtitle,
   status,
   onPress,
+  relativePath = null,
+  photoCount = 0,
+  iconKey = null,
 }: SessionExercisePreviewCardProps) {
   const { palette } = useResolvedTheme();
   const color = EXERCISE_STATUS_COLOR[status];
@@ -36,16 +43,23 @@ export function SessionExercisePreviewCard({
         { backgroundColor: palette.card, borderColor: palette.border },
       ]}>
       <View style={[styles.strip, { backgroundColor: color }]} />
-      <MaterialCommunityIcons
-        name={EXERCISE_STATUS_ICON[status] as keyof typeof MaterialCommunityIcons.glyphMap}
-        size={22}
-        color={color}
-        style={styles.icon}
+      <EntityPhotoThumb
+        relativePath={relativePath}
+        photoCount={photoCount}
+        iconKey={iconKey}
+        size="compact"
       />
       <View style={styles.text}>
-        <Text variant="titleSmall" style={{ color: palette.text }} numberOfLines={2}>
-          {title}
-        </Text>
+        <View style={styles.titleRow}>
+          <MaterialCommunityIcons
+            name={EXERCISE_STATUS_ICON[status] as keyof typeof MaterialCommunityIcons.glyphMap}
+            size={16}
+            color={color}
+          />
+          <Text variant="titleSmall" style={{ color: palette.text, flex: 1 }} numberOfLines={2}>
+            {title}
+          </Text>
+        </View>
         <Text variant="bodySmall" style={{ color }} numberOfLines={1}>
           {EXERCISE_STATUS_LABEL[status]}
         </Text>
@@ -69,13 +83,16 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     paddingRight: 10,
     paddingVertical: 10,
+    paddingLeft: 0,
   },
   strip: {
     alignSelf: 'stretch',
     width: 4,
   },
-  icon: {
-    marginLeft: 4,
+  titleRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 6,
   },
   text: {
     flex: 1,
