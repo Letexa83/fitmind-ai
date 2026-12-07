@@ -1,8 +1,18 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { getCardioSessionByWorkoutItem } from '@/database/repositories/cardio-sessions-repository';
 import { listStrengthSetsByWorkoutItem } from '@/database/repositories/strength-sets-repository';
 import { listWorkoutItemsBySession } from '@/database/repositories/workout-items-repository';
 import { listWorkoutSessions } from '@/database/repositories/workout-sessions-repository';
+import { isCardioLoadKind, type CardioLoadKind } from '@/domain/exercises/constants';
+import { TREADMILL_MODE_LABEL } from '@/domain/programs/constants';
+import {
+  avgSpeedKmh,
+  cardioActualParamsSchema,
+  formatPaceMmSs,
+  formatSpeedKmh,
+  treadmillPaceSecondsPerKm,
+} from '@/domain/workout/cardio-params';
 import type { WeightAccountingMode } from '@/domain/workout/constants';
 import type { StrengthSet } from '@/domain/workout/schemas';
 import { formatDisplayDate } from '@/utils/display-date';
@@ -136,6 +146,134 @@ export async function findPreviousComparableResult(
         displayDate: formatDisplayDate(session.localDate),
         workingSets,
         summaryLabel: formatWorkingSummary(workingSets),
+      };
+    }
+  }
+
+  return null;
+}
+
+function formatCardioSummary(
+  loadKind: CardioLoadKind,
+  actual: ReturnType<typeof cardioActualParamsSchema.parse>,
+): string {
+  const parts: string[] = [];
+  if (actual.kind === 'swimming') {
+    if (actual.distanceMeters != null) {
+      parts.push(`${Math.round(actual.distanceMeters)} м`);
+    }
+    if (actual.durationSeconds != null) {
+      parts.push(`${Math.round(actual.durationSeconds / 60)} мин`);
+    }
+    return parts.join(' · ') || 'Результат';
+  }
+  if (actual.kind === 'bike') {
+    if (actual.distanceMeters != null) {
+      parts.push(`${Math.round((actual.distanceMeters / 1000) * 10) / 10} км`);
+    }
+    if (actual.durationSeconds != null) {
+      parts.push(`${Math.round(actual.durationSeconds / 60)} мин`);
+    }
+    if (actual.resistanceLevel != null) {
+      parts.push(`ур. ${actual.resistanceLevel}`);
+    }
+    const speed = formatSpeedKmh(avgSpeedKmh(actual.distanceMeters, actual.durationSeconds));
+    if (speed) {
+      parts.push(`${speed} км/ч`);
+    }
+    return parts.join(' · ') || 'Результат';
+  }
+  if (actual.distanceMeters != null) {
+    parts.push(`${Math.round((actual.distanceMeters / 1000) * 10) / 10} км`);
+  }
+  if (actual.durationSeconds != null) {
+    parts.push(`${Math.round(actual.durationSeconds / 60)} мин`);
+  }
+  if (actual.mode) {
+    parts.push(TREADMILL_MODE_LABEL[actual.mode]);
+  }
+  const speed = formatSpeedKmh(avgSpeedKmh(actual.distanceMeters, actual.durationSeconds));
+  if (speed) {
+    parts.push(`${speed} км/ч`);
+  }
+  const pace = formatPaceMmSs(
+    treadmillPaceSecondsPerKm(actual.distanceMeters, actual.durationSeconds),
+  );
+  if (pace) {
+    parts.push(`${pace}/км`);
+  }
+  if (actual.inclinePercent != null) {
+    parts.push(`наклон ${actual.inclinePercent}%`);
+  }
+  void loadKind;
+  return parts.join(' · ') || 'Результат';
+}
+
+/**
+ * Предыдущий CONFIRMED кардиорезультат того же exercise + loadKind.
+ * Для treadmill режим должен совпадать; оборудование учитывается при наличии.
+ */
+export async function findPreviousComparableCardioResult(
+  db: SQLiteDatabase,
+  input: {
+    currentSessionId: string;
+    exerciseId: string;
+    equipmentId: string | null;
+    loadKind: CardioLoadKind;
+    /** Для treadmill — сопоставимый режим; null = любой. */
+    mode?: string | null;
+  },
+): Promise<PreviousComparableResult | null> {
+  const sessions = await listWorkoutSessions(db, { limit: 80 });
+  const candidates = sessions.filter(
+    (session) =>
+      session.id !== input.currentSessionId &&
+      session.status !== 'DISCARDED' &&
+      (session.status === 'COMPLETED' ||
+        session.status === 'PARTIALLY_COMPLETED' ||
+        session.status === 'ABANDONED'),
+  );
+
+  for (const session of candidates) {
+    if (session.id === input.currentSessionId) {
+      continue;
+    }
+    const items = await listWorkoutItemsBySession(db, session.id);
+    const matchingItems = items.filter(
+      (item) =>
+        item.exerciseId === input.exerciseId &&
+        item.loadKind === input.loadKind &&
+        isCardioLoadKind(item.loadKind) &&
+        item.status !== 'SKIPPED' &&
+        item.status !== 'REPLACED',
+    );
+
+    for (const item of matchingItems) {
+      if (input.equipmentId != null && item.equipmentId !== input.equipmentId) {
+        continue;
+      }
+      const cardio = await getCardioSessionByWorkoutItem(db, item.id);
+      if (!cardio || cardio.status !== 'CONFIRMED') {
+        continue;
+      }
+      const parsed = cardioActualParamsSchema.safeParse(JSON.parse(cardio.actualParamsJson));
+      if (!parsed.success || parsed.data.kind !== input.loadKind) {
+        continue;
+      }
+      if (
+        input.loadKind === 'treadmill' &&
+        parsed.data.kind === 'treadmill' &&
+        input.mode != null &&
+        parsed.data.mode != null &&
+        parsed.data.mode !== input.mode
+      ) {
+        continue;
+      }
+      return {
+        localDate: session.localDate,
+        displayDate: formatDisplayDate(session.localDate),
+        workingSets: [],
+        summaryLabel: formatCardioSummary(input.loadKind, parsed.data),
       };
     }
   }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { DUMBBELL_WEIGHT_MODES } from '@/domain/exercises/constants';
-import { SWIM_STROKES } from '@/domain/programs/constants';
+import { SWIM_STROKES, TREADMILL_MODES } from '@/domain/programs/constants';
 
 const optionalNote = z.string().trim().max(1000).nullable();
 
@@ -51,13 +51,36 @@ export const bikePlanParamsSchema = z.object({
   notes: optionalNote,
 });
 
+export const treadmillPlanParamsSchema = z
+  .object({
+    kind: z.literal('treadmill'),
+    distanceMeters: z.number().min(1).max(500000).nullable(),
+    durationSeconds: z.number().int().min(1).max(86400).nullable(),
+    mode: z.enum(TREADMILL_MODES),
+    targetSpeedKmh: z.number().min(0).max(40).nullable(),
+    inclinePercent: z.number().min(-30).max(40).nullable(),
+    targetIntensity: z.number().int().min(1).max(10).nullable(),
+    notes: optionalNote,
+  })
+  .superRefine((value, context) => {
+    if (value.distanceMeters == null && value.durationSeconds == null) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Укажите плановую дистанцию или продолжительность.',
+        path: ['distanceMeters'],
+      });
+    }
+  });
+
 export const planLoadParamsSchema = z.discriminatedUnion('kind', [
   strengthPlanParamsSchema,
   swimmingPlanParamsSchema,
   bikePlanParamsSchema,
+  treadmillPlanParamsSchema,
 ]);
 
 export type StrengthPlanParams = z.infer<typeof strengthPlanParamsSchema>;
 export type SwimmingPlanParams = z.infer<typeof swimmingPlanParamsSchema>;
 export type BikePlanParams = z.infer<typeof bikePlanParamsSchema>;
+export type TreadmillPlanParams = z.infer<typeof treadmillPlanParamsSchema>;
 export type PlanLoadParams = z.infer<typeof planLoadParamsSchema>;

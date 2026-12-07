@@ -1,12 +1,23 @@
-import type { StrengthSet, WorkoutItem } from '@/domain/workout/schemas';
+import type {
+  CardioInterval,
+  CardioSession,
+  StrengthSet,
+  WorkoutItem,
+} from '@/domain/workout/schemas';
 
 export type WorkoutItemWithSets = {
   item: WorkoutItem;
   sets: StrengthSet[];
+  cardio: CardioSession | null;
+  cardioIntervals: CardioInterval[];
 };
 
 function confirmedCount(sets: readonly StrengthSet[]): number {
   return sets.filter((set) => set.status === 'CONFIRMED').length;
+}
+
+function hasConfirmedResult(view: WorkoutItemWithSets): boolean {
+  return confirmedCount(view.sets) > 0 || view.cardio?.status === 'CONFIRMED';
 }
 
 /** Рабочий незавершённый: ещё не ушёл в сворачиваемый раздел. */
@@ -42,7 +53,7 @@ export function resolveActiveWorkoutItemId(
   }
 
   const withResults = views.find(
-    (view) => isWorkingIncomplete(view) && confirmedCount(view.sets) > 0,
+    (view) => isWorkingIncomplete(view) && hasConfirmedResult(view),
   );
   if (withResults) {
     return withResults.item.id;

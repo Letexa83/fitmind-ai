@@ -43,6 +43,13 @@ export type SessionCompletionSummary = {
   canCompleteFully: boolean;
   canCompletePartially: boolean;
   isEmpty: boolean;
+  swimDistanceMeters: number | null;
+  swimDurationSeconds: number | null;
+  bikeDistanceMeters: number | null;
+  bikeDurationSeconds: number | null;
+  treadmillDistanceMeters: number | null;
+  treadmillDurationSeconds: number | null;
+  confirmedStrengthSets: number;
 };
 
 type TerminalFactStatus = 'COMPLETED' | 'PARTIALLY_COMPLETED' | 'ABANDONED';

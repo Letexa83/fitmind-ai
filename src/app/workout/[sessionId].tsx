@@ -14,9 +14,13 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CardioBikePanel } from '@/components/workout/cardio-bike-panel';
+import { CardioSwimmingPanel } from '@/components/workout/cardio-swimming-panel';
+import { CardioTreadmillPanel } from '@/components/workout/cardio-treadmill-panel';
 import { RestTimerBar } from '@/components/workout/rest-timer-bar';
 import { SessionExercisePreviewCard } from '@/components/workout/session-exercise-preview-card';
 import { StrengthSetsPanel } from '@/components/workout/strength-sets-panel';
+import { listCardioIntervalsBySession } from '@/database/repositories/cardio-intervals-repository';
 import { WorkoutStatusRow } from '@/components/workout-status-row';
 import { OverflowMenu } from '@/components/ui/overflow-menu';
 import { getAppSettings } from '@/database/repositories/settings-repository';
@@ -26,7 +30,17 @@ import {
   countConfirmedResults,
   getWorkoutSession,
 } from '@/database/repositories/workout-sessions-repository';
-import type { WeightAccountingMode } from '@/domain/workout/constants';
+import type {
+  CardioTotalsSource,
+  WeightAccountingMode,
+} from '@/domain/workout/constants';
+import type {
+  BikeActualParams,
+  CardioIntervalDraft,
+  SwimmingActualParams,
+  TreadmillActualParams,
+} from '@/domain/workout/cardio-params';
+import { isCardioLoadKind } from '@/domain/exercises/constants';
 import type { StrengthSet, WorkoutItem, WorkoutSession } from '@/domain/workout/schemas';
 import {
   computeActiveDurationSeconds,
@@ -59,11 +73,18 @@ import {
 import type { RestPolicy } from '@/domain/workout/rest-policy';
 import { pauseWorkoutSession, resumeWorkoutSession } from '@/features/workout/pause-resume-session';
 import {
+  findPreviousComparableCardioResult,
   findPreviousComparableResult,
   type PreviousComparableResult,
 } from '@/features/workout/previous-comparable-result';
+import { cardioActualParamsSchema } from '@/domain/workout/cardio-params';
 import { reopenWorkoutSession } from '@/features/workout/reopen-session';
 import { skipWorkoutItem } from '@/features/workout/replace-and-skip';
+import {
+  canHardRemoveWorkoutItem,
+  removeWorkoutItemFromSession,
+  removeWorkoutItemWarning,
+} from '@/features/workout/remove-workout-item';
 import {
   adjustRestTimer,
   getRestTimerViewForSession,
@@ -89,6 +110,8 @@ import {
   partitionSessionExercises,
   resolveUserFacingExerciseStatus,
 } from '@/features/workout/resolve-exercise-item-status';
+import { ensurePlannedCardioSessionForItem } from '@/features/workout/create-cardio-session';
+import { confirmCardioSession } from '@/features/workout/manage-cardio-session';
 import { resumeWorkoutItem } from '@/features/workout/resume-workout-item';
 import { resolveUserFacingWorkoutStatus } from '@/features/workout/resolve-user-facing-status';
 import {
@@ -179,14 +202,57 @@ function otherItemSubtitle(view: WorkoutItemWithSets): string {
     return confirmed > 0 ? `Подтверждено: ${confirmed}` : 'Подходы не начаты';
   }
 
+  if (view.cardio?.status === 'CONFIRMED') {
+    try {
+      const actual = JSON.parse(view.cardio.actualParamsJson) as {
+        kind?: string;
+        distanceMeters?: number | null;
+        durationSeconds?: number | null;
+        resistanceLevel?: number | null;
+      };
+      if (actual.kind === 'swimming') {
+        const parts: string[] = [];
+        if (actual.distanceMeters != null) {
+          parts.push(`${Math.round(actual.distanceMeters)} м`);
+        }
+        if (actual.durationSeconds != null) {
+          parts.push(`${Math.round(actual.durationSeconds / 60)} мин`);
+        }
+        return parts.length > 0 ? parts.join(' · ') : 'Результат сохранён';
+      }
+      if (actual.kind === 'bike' || actual.kind === 'treadmill') {
+        const parts: string[] = [];
+        if (actual.distanceMeters != null) {
+          parts.push(`${Math.round((actual.distanceMeters / 1000) * 10) / 10} км`);
+        }
+        if (actual.durationSeconds != null) {
+          parts.push(`${Math.round(actual.durationSeconds / 60)} мин`);
+        }
+        return parts.length > 0 ? parts.join(' · ') : 'Результат сохранён';
+      }
+    } catch {
+      return 'Результат сохранён';
+    }
+  }
+
   try {
     const parsed = planLoadParamsSchema.safeParse(JSON.parse(view.item.planParamsJson));
     if (parsed.success && parsed.data.kind === 'swimming') {
-      return `${parsed.data.distanceMeters} м`;
+      return `План ${parsed.data.distanceMeters} м`;
     }
     if (parsed.success && parsed.data.kind === 'bike') {
       const minutes = Math.round(parsed.data.durationSeconds / 60);
-      return `${minutes} мин · уровень ${parsed.data.resistanceLevel}`;
+      return `План ${minutes} мин · ур. ${parsed.data.resistanceLevel}`;
+    }
+    if (parsed.success && parsed.data.kind === 'treadmill') {
+      const parts: string[] = ['План'];
+      if (parsed.data.distanceMeters != null) {
+        parts.push(`${parsed.data.distanceMeters / 1000} км`);
+      }
+      if (parsed.data.durationSeconds != null) {
+        parts.push(`${Math.round(parsed.data.durationSeconds / 60)} мин`);
+      }
+      return parts.join(' ');
     }
   } catch {
     // ignore
@@ -199,15 +265,57 @@ function completionAlertMessage(summary: {
   partialItems: number;
   remainingItems: number;
   confirmedResults: number;
+  confirmedStrengthSets: number;
+  swimDistanceMeters: number | null;
+  swimDurationSeconds: number | null;
+  bikeDistanceMeters: number | null;
+  bikeDurationSeconds: number | null;
+  treadmillDistanceMeters: number | null;
+  treadmillDurationSeconds: number | null;
 }): string {
-  return [
+  const lines = [
     `Выполнено упражнений: ${summary.completedItems}`,
     `Частично выполнено: ${summary.partialItems}`,
     `Осталось: ${summary.remainingItems}`,
-    `Подтверждено подходов: ${summary.confirmedResults}`,
-    '',
-    'Незавершённые упражнения и подходы не будут записаны как выполненные.',
-  ].join('\n');
+    `Подтверждено результатов: ${summary.confirmedResults}`,
+  ];
+  if (summary.confirmedStrengthSets > 0) {
+    lines.push(`Силовые подходы: ${summary.confirmedStrengthSets}`);
+  }
+  if (summary.swimDistanceMeters != null || summary.swimDurationSeconds != null) {
+    const swim: string[] = [];
+    if (summary.swimDistanceMeters != null) {
+      swim.push(`${Math.round(summary.swimDistanceMeters)} м`);
+    }
+    if (summary.swimDurationSeconds != null) {
+      swim.push(`${Math.round(summary.swimDurationSeconds / 60)} мин`);
+    }
+    lines.push(`Плавание: ${swim.join(' · ')}`);
+  }
+  if (summary.bikeDistanceMeters != null || summary.bikeDurationSeconds != null) {
+    const bike: string[] = [];
+    if (summary.bikeDistanceMeters != null) {
+      bike.push(`${Math.round((summary.bikeDistanceMeters / 1000) * 10) / 10} км`);
+    }
+    if (summary.bikeDurationSeconds != null) {
+      bike.push(`${Math.round(summary.bikeDurationSeconds / 60)} мин`);
+    }
+    lines.push(`Велотренажёр: ${bike.join(' · ')}`);
+  }
+  if (summary.treadmillDistanceMeters != null || summary.treadmillDurationSeconds != null) {
+    const treadmill: string[] = [];
+    if (summary.treadmillDistanceMeters != null) {
+      treadmill.push(
+        `${Math.round((summary.treadmillDistanceMeters / 1000) * 10) / 10} км`,
+      );
+    }
+    if (summary.treadmillDurationSeconds != null) {
+      treadmill.push(`${Math.round(summary.treadmillDurationSeconds / 60)} мин`);
+    }
+    lines.push(`Беговая дорожка: ${treadmill.join(' · ')}`);
+  }
+  lines.push('', 'Незавершённые упражнения не будут записаны как выполненные.');
+  return lines.join('\n');
 }
 
 export default function ActiveWorkoutScreen() {
@@ -250,7 +358,13 @@ export default function ActiveWorkoutScreen() {
     for (const item of rowItems) {
       const sets =
         item.loadKind === 'strength' ? await listStrengthSetsByWorkoutItem(db, item.id) : [];
-      views.push({ item, sets });
+      const cardio = isCardioLoadKind(item.loadKind)
+        ? await ensurePlannedCardioSessionForItem(db, item)
+        : null;
+      const cardioIntervals = cardio
+        ? await listCardioIntervalsBySession(db, cardio.id)
+        : [];
+      views.push({ item, sets, cardio, cardioIntervals });
     }
     setItems(views);
     setConfirmedCount(await countConfirmedResults(db, next.id));
@@ -341,24 +455,50 @@ export default function ActiveWorkoutScreen() {
   );
 
   useEffect(() => {
-    if (!session || !activeView || activeView.item.loadKind !== 'strength') {
+    if (!session || !activeView) {
       return;
     }
     if (!settings.suggestPreviousResultsEnabled) {
       return;
     }
-    const mode = weightModeFromSets(activeView.sets);
-    const template = activeView.sets[0] ?? null;
     const itemId = activeView.item.id;
     let cancelled = false;
-    void findPreviousComparableResult(db, {
-      currentSessionId: session.id,
-      exerciseId: activeView.item.exerciseId,
-      equipmentId: activeView.item.equipmentId,
-      weightAccountingMode: mode,
-      implementCount: template?.implementCount ?? null,
-      side: template?.side ?? null,
-    })
+
+    const loadPrevious = async () => {
+      if (activeView.item.loadKind === 'strength') {
+        const mode = weightModeFromSets(activeView.sets);
+        const template = activeView.sets[0] ?? null;
+        return findPreviousComparableResult(db, {
+          currentSessionId: session.id,
+          exerciseId: activeView.item.exerciseId,
+          equipmentId: activeView.item.equipmentId,
+          weightAccountingMode: mode,
+          implementCount: template?.implementCount ?? null,
+          side: template?.side ?? null,
+        });
+      }
+      if (!isCardioLoadKind(activeView.item.loadKind)) {
+        return null;
+      }
+      let mode: string | null = null;
+      if (activeView.cardio) {
+        const parsed = cardioActualParamsSchema.safeParse(
+          JSON.parse(activeView.cardio.actualParamsJson),
+        );
+        if (parsed.success && parsed.data.kind === 'treadmill') {
+          mode = parsed.data.mode;
+        }
+      }
+      return findPreviousComparableCardioResult(db, {
+        currentSessionId: session.id,
+        exerciseId: activeView.item.exerciseId,
+        equipmentId: activeView.item.equipmentId,
+        loadKind: activeView.item.loadKind,
+        mode,
+      });
+    };
+
+    void loadPrevious()
       .then((result) => {
         if (!cancelled) {
           setPreviousByItem((prev) => ({ ...prev, [itemId]: result }));
@@ -800,6 +940,7 @@ export default function ActiveWorkoutScreen() {
                 busy={busy}
                 palette={palette}
                 weightStepKg={1}
+                preferredPoolLengthMeters={settings.preferredPoolLengthMeters}
                 previous={
                   settings.suggestPreviousResultsEnabled
                     ? (previousByItem[activeView.item.id] ?? null)
@@ -810,6 +951,16 @@ export default function ActiveWorkoutScreen() {
                 onSaveSet={(input) =>
                   void runAction(async () => {
                     await saveSet(input);
+                  }, 'save_set')
+                }
+                onConfirmCardio={(input) =>
+                  void runAction(async () => {
+                    await confirmCardioSession(db, {
+                      workoutItemId: activeView.item.id,
+                      actual: input.actual,
+                      totalsSource: input.totalsSource,
+                      intervals: input.intervals,
+                    });
                   }, 'save_set')
                 }
                 onCompleteExercise={() =>
@@ -860,6 +1011,42 @@ export default function ActiveWorkoutScreen() {
                     }
                   })
                 }
+                onRemoveExercise={() => {
+                  const hasConfirmedStrength = activeView.sets.some(
+                    (set) => set.status === 'CONFIRMED',
+                  );
+                  const hasConfirmedCardio = activeView.cardio?.status === 'CONFIRMED';
+                  const warning = removeWorkoutItemWarning({
+                    addSource: activeView.item.addSource,
+                    hasConfirmedStrength,
+                    hasConfirmedCardio,
+                    exerciseName: activeView.item.exerciseNameSnapshot,
+                  });
+                  Alert.alert(warning.title, warning.message, [
+                    { text: 'Отмена', style: 'cancel' },
+                    {
+                      text: 'Удалить',
+                      style: 'destructive',
+                      onPress: () => {
+                        void runAction(async () => {
+                          const nextId = suggestNextIncompleteItemId(
+                            items,
+                            activeView.item.id,
+                          );
+                          await removeWorkoutItemFromSession(db, {
+                            workoutItemId: activeView.item.id,
+                          });
+                          if (nextId && session) {
+                            await setActiveWorkoutItemPreference(db, session.id, nextId);
+                            setActiveItemId(nextId);
+                          } else {
+                            setActiveItemId(null);
+                          }
+                        });
+                      },
+                    },
+                  ]);
+                }}
                 onSessionRestOverride={(policy) =>
                   void runAction(async () => {
                     await setSessionRestOverrideForItem(db, {
@@ -935,6 +1122,7 @@ export default function ActiveWorkoutScreen() {
                       item: view.item,
                       sets: view.sets,
                       isActive: false,
+                      cardioConfirmed: view.cardio?.status === 'CONFIRMED',
                     })}
                     onPress={() => void selectItem(view.item.id)}
                   />
@@ -971,6 +1159,7 @@ export default function ActiveWorkoutScreen() {
                           item: view.item,
                           sets: view.sets,
                           isActive: false,
+                          cardioConfirmed: view.cardio?.status === 'CONFIRMED',
                         })}
                         onPress={() => void selectItem(view.item.id)}
                       />
@@ -1018,6 +1207,7 @@ function ActiveExerciseCard(props: {
   busy: boolean;
   palette: ReturnType<typeof useResolvedTheme>['palette'];
   weightStepKg: number;
+  preferredPoolLengthMeters: number | null;
   previous: PreviousComparableResult | null;
   pendingOpenSetId: string | null;
   onPendingOpenConsumed: () => void;
@@ -1028,6 +1218,11 @@ function ActiveExerciseCard(props: {
     rirSelection?: RirSelection;
     isCorrection: boolean;
   }) => void;
+  onConfirmCardio: (input: {
+    actual: SwimmingActualParams | BikeActualParams | TreadmillActualParams;
+    totalsSource?: CardioTotalsSource;
+    intervals?: CardioIntervalDraft[];
+  }) => void;
   onCompleteExercise: () => void;
   onAddWorkingSet: () => void;
   onAddWarmup: () => void;
@@ -1035,6 +1230,7 @@ function ActiveExerciseCard(props: {
   onDeleteSet: (setId: string) => void;
   onChangeWeightMode: (mode: WeightAccountingMode) => void;
   onSkipExercise: () => void;
+  onRemoveExercise: () => void;
   onSessionRestOverride: (policy: RestPolicy | null) => void;
   onResumeExercise: () => void;
 }) {
@@ -1044,10 +1240,12 @@ function ActiveExerciseCard(props: {
     busy,
     palette,
     weightStepKg,
+    preferredPoolLengthMeters,
     previous,
     pendingOpenSetId,
     onPendingOpenConsumed,
     onSaveSet,
+    onConfirmCardio,
     onCompleteExercise,
     onAddWorkingSet,
     onAddWarmup,
@@ -1055,10 +1253,11 @@ function ActiveExerciseCard(props: {
     onDeleteSet,
     onChangeWeightMode,
     onSkipExercise,
+    onRemoveExercise,
     onSessionRestOverride,
     onResumeExercise,
   } = props;
-  const { item, sets } = view;
+  const { item, sets, cardio, cardioIntervals } = view;
   const equipmentName = equipmentNameFromItem(item);
   const weightMode = weightModeFromSets(sets);
   const plannedWorking = plannedWorkingFromItem(item);
@@ -1071,6 +1270,12 @@ function ActiveExerciseCard(props: {
   const canRun =
     isOpenSession &&
     (item.status === 'NOT_STARTED' || item.status === 'IN_PROGRESS');
+  const canRemove = canHardRemoveWorkoutItem({
+    addSource: item.addSource,
+    itemStatus: item.status,
+    hasConfirmedStrength: sets.some((set) => set.status === 'CONFIRMED'),
+    hasConfirmedCardio: cardio?.status === 'CONFIRMED',
+  });
   const displayStatus = resolveUserFacingExerciseStatus({
     item,
     sets,
@@ -1140,27 +1345,31 @@ function ActiveExerciseCard(props: {
               ? 'Активное упражнение'
               : EXERCISE_STATUS_LABEL[displayStatus]}
           </Text>
-          {canRun ? (
+          {isOpenSession && item.status !== 'REPLACED' ? (
             <OverflowMenu
               accessibilityLabel="Действия упражнения"
               items={[
-                {
-                  key: 'volume',
-                  title:
-                    volume.totalVolumeKg !== null
-                      ? `Объём: ${Math.round(volume.totalVolumeKg)} кг`
-                      : 'Объём: —',
-                  onPress: () => {
-                    Alert.alert(
-                      'Силовой объём',
-                      volume.totalVolumeKg !== null
-                        ? `Рабочий: ${Math.round(volume.workingVolumeKg ?? 0)} кг\nРазминочный: ${Math.round(volume.warmupVolumeKg ?? 0)} кг`
-                        : volume.hasUnsupportedVolume
-                          ? 'Часть подходов без расчётного тоннажа. Уточните способ учёта веса.'
-                          : 'Недостаточно данных для расчёта объёма.',
-                    );
-                  },
-                },
+                ...(item.loadKind === 'strength'
+                  ? [
+                      {
+                        key: 'volume',
+                        title:
+                          volume.totalVolumeKg !== null
+                            ? `Объём: ${Math.round(volume.totalVolumeKg)} кг`
+                            : 'Объём: —',
+                        onPress: () => {
+                          Alert.alert(
+                            'Силовой объём',
+                            volume.totalVolumeKg !== null
+                              ? `Рабочий: ${Math.round(volume.workingVolumeKg ?? 0)} кг\nРазминочный: ${Math.round(volume.warmupVolumeKg ?? 0)} кг`
+                              : volume.hasUnsupportedVolume
+                                ? 'Часть подходов без расчётного тоннажа. Уточните способ учёта веса.'
+                                : 'Недостаточно данных для расчёта объёма.',
+                          );
+                        },
+                      },
+                    ]
+                  : []),
                 {
                   key: 'rest',
                   title: sessionRest?.workingRestSeconds
@@ -1173,6 +1382,16 @@ function ActiveExerciseCard(props: {
                   title: 'Пропустить упражнение',
                   onPress: onSkipExercise,
                 },
+                ...(canRemove
+                  ? [
+                      {
+                        key: 'remove',
+                        title: 'Удалить из тренировки',
+                        onPress: onRemoveExercise,
+                        destructive: true,
+                      },
+                    ]
+                  : []),
               ]}
             />
           ) : null}
@@ -1186,14 +1405,18 @@ function ActiveExerciseCard(props: {
             {equipmentName}
           </Text>
         ) : null}
-        <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-          {planSummary(sets, plannedWorking)}
-        </Text>
-        <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-          {previous
-            ? `Предыдущий: ${previous.displayDate} · ${previous.summaryLabel}`
-            : 'Нет предыдущих результатов'}
-        </Text>
+        {item.loadKind === 'strength' ? (
+          <>
+            <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+              {planSummary(sets, plannedWorking)}
+            </Text>
+            <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+              {previous
+                ? `Предыдущий: ${previous.displayDate} · ${previous.summaryLabel}`
+                : 'Нет предыдущих результатов'}
+            </Text>
+          </>
+        ) : null}
 
         {needsResume && isOpenSession ? (
           <Button mode="contained" disabled={busy} onPress={onResumeExercise}>
@@ -1220,11 +1443,86 @@ function ActiveExerciseCard(props: {
             onChangeWeightMode={onChangeWeightMode}
             onCompleteExercise={onCompleteExercise}
           />
-        ) : (
-          <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-            Регистрация кардио будет доступна в следующем этапе.
+        ) : null}
+
+        {item.loadKind === 'bike' && cardio ? (
+          <CardioBikePanel
+            key={`${cardio.id}:${cardio.updatedAt}`}
+            planParamsJson={item.planParamsJson}
+            cardio={cardio}
+            canEdit={canEdit}
+            allowRunActions={canRun}
+            busy={busy}
+            previousLabel={
+              previous
+                ? `Предыдущий: ${previous.displayDate} · ${previous.summaryLabel}`
+                : null
+            }
+            onConfirm={(actual) => onConfirmCardio({ actual })}
+            onCompleteExercise={onCompleteExercise}
+          />
+        ) : null}
+
+        {item.loadKind === 'treadmill' && cardio ? (
+          <CardioTreadmillPanel
+            key={`${cardio.id}:${cardio.updatedAt}`}
+            planParamsJson={item.planParamsJson}
+            cardio={cardio}
+            canEdit={canEdit}
+            allowRunActions={canRun}
+            busy={busy}
+            previousLabel={
+              previous
+                ? `Предыдущий: ${previous.displayDate} · ${previous.summaryLabel}`
+                : null
+            }
+            onConfirm={(actual) => onConfirmCardio({ actual })}
+            onCompleteExercise={onCompleteExercise}
+          />
+        ) : null}
+
+        {item.loadKind === 'swimming' && cardio ? (
+          <CardioSwimmingPanel
+            key={`${cardio.id}:${cardio.updatedAt}`}
+            planParamsJson={item.planParamsJson}
+            cardio={cardio}
+            intervals={cardioIntervals}
+            preferredPoolLengthMeters={preferredPoolLengthMeters}
+            canEdit={canEdit}
+            allowRunActions={canRun}
+            busy={busy}
+            previousLabel={
+              previous
+                ? `Предыдущий: ${previous.displayDate} · ${previous.summaryLabel}`
+                : null
+            }
+            onConfirm={(input) =>
+              onConfirmCardio({
+                actual: input.actual,
+                totalsSource: input.totalsSource,
+                intervals: input.intervals,
+              })
+            }
+            onCompleteExercise={onCompleteExercise}
+          />
+        ) : null}
+
+        {isCardioLoadKind(item.loadKind) && !cardio ? (
+          <Text variant="bodyMedium" style={{ color: palette.error }}>
+            Кардиосессия не найдена. Перезапустите экран или добавьте упражнение заново.
           </Text>
-        )}
+        ) : null}
+
+        {canRemove && item.addSource === 'ADDED' ? (
+          <Button
+            mode="outlined"
+            textColor={palette.error}
+            disabled={busy}
+            onPress={onRemoveExercise}
+            contentStyle={{ minHeight: 44 }}>
+            Удалить из тренировки
+          </Button>
+        ) : null}
       </View>
     </View>
   );

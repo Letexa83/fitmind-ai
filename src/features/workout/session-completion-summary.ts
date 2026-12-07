@@ -6,6 +6,7 @@ import {
   getWorkoutSession,
 } from '@/database/repositories/workout-sessions-repository';
 import type { SessionCompletionSummary } from '@/features/workout/complete-session';
+import { loadSessionCardMetrics } from '@/features/workout/session-card-metrics';
 
 export async function buildSessionCompletionSummary(
   db: SQLiteDatabase,
@@ -34,6 +35,8 @@ export async function buildSessionCompletionSummary(
   const canCompletePartially =
     confirmedResults > 0 && session.source !== 'FREE' && unfinishedPlanned > 0;
 
+  const metrics = await loadSessionCardMetrics(db, session);
+
   return {
     confirmedResults,
     completedItems,
@@ -43,5 +46,12 @@ export async function buildSessionCompletionSummary(
     canCompleteFully,
     canCompletePartially,
     isEmpty: confirmedResults === 0,
+    swimDistanceMeters: metrics.swimDistanceMeters,
+    swimDurationSeconds: metrics.swimDurationSeconds,
+    bikeDistanceMeters: metrics.bikeDistanceMeters,
+    bikeDurationSeconds: metrics.bikeDurationSeconds,
+    treadmillDistanceMeters: metrics.treadmillDistanceMeters,
+    treadmillDurationSeconds: metrics.treadmillDurationSeconds,
+    confirmedStrengthSets: metrics.confirmedStrengthSets,
   };
 }

@@ -61,6 +61,9 @@ export function loadKindForCategory(category: ExerciseCategory, selected: LoadKi
   if (category === 'bike') {
     return 'bike';
   }
+  if (category === 'treadmill') {
+    return 'treadmill';
+  }
   if (category === 'other_cardio') {
     return selected;
   }

@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { getCardioSessionByWorkoutItem } from '@/database/repositories/cardio-sessions-repository';
 import { getEquipment } from '@/database/repositories/equipment-repository';
 import { getExercise } from '@/database/repositories/exercises-repository';
 import {
@@ -15,8 +16,10 @@ import {
 } from '@/database/repositories/workout-items-repository';
 import { getWorkoutSession } from '@/database/repositories/workout-sessions-repository';
 import { appendWorkoutSessionEvent } from '@/database/repositories/workout-session-events-repository';
+import { getAppSettings } from '@/database/repositories/settings-repository';
 import type { WorkoutItem } from '@/domain/workout/schemas';
 import { setActiveWorkoutItemPreference } from '@/features/workout/active-item-preference';
+import { createPlannedCardioSessionForItem } from '@/features/workout/create-cardio-session';
 import { createId } from '@/utils/id';
 import { nowIsoUtc } from '@/utils/datetime';
 
@@ -68,8 +71,13 @@ export async function replaceWorkoutExercise(
   if (!exercise || exercise.isArchived) {
     throw new Error('Новое упражнение не найдено или в архиве.');
   }
-  if (exercise.loadKind !== 'strength') {
-    throw new Error('Замена на кардио в этой итерации недоступна.');
+  if (
+    exercise.loadKind !== 'strength' &&
+    exercise.loadKind !== 'swimming' &&
+    exercise.loadKind !== 'bike' &&
+    exercise.loadKind !== 'treadmill'
+  ) {
+    throw new Error('Этот тип упражнения нельзя использовать для замены.');
   }
 
   const equipmentId = input.equipmentId ?? null;
@@ -79,10 +87,13 @@ export async function replaceWorkoutExercise(
   }
 
   const sets = await listStrengthSetsByWorkoutItem(db, item.id);
-  const hasConfirmed = sets.some((set) => set.status === 'CONFIRMED');
+  const cardio = await getCardioSessionByWorkoutItem(db, item.id);
+  const hasConfirmed =
+    sets.some((set) => set.status === 'CONFIRMED') || cardio?.status === 'CONFIRMED';
   const existing = await listWorkoutItemsBySession(db, session.id);
   const nextOrder =
     existing.reduce((max, row) => Math.max(max, row.actualSortOrder, row.planSortOrder), -1) + 1;
+  const settings = await getAppSettings(db);
 
   const equipmentSnapshotJson = equipment
     ? JSON.stringify({
@@ -95,29 +106,64 @@ export async function replaceWorkoutExercise(
       })
     : null;
 
-  const planParamsJson = JSON.stringify({
-    kind: 'strength',
-    sets: 0,
-    minReps: 1,
-    maxReps: 1,
-    weightKg: null,
-    restSeconds: null,
-    warmupRestSeconds: null,
-    autoStartRestTimer: null,
-    targetRir: null,
-    dumbbellWeightMode: exercise.dumbbellWeightMode,
-    notes: null,
-    freeForm: true,
-  });
+  const planParamsJson =
+    exercise.loadKind === 'strength'
+      ? JSON.stringify({
+          kind: 'strength',
+          sets: 0,
+          minReps: 1,
+          maxReps: 1,
+          weightKg: null,
+          restSeconds: null,
+          warmupRestSeconds: null,
+          autoStartRestTimer: null,
+          targetRir: null,
+          dumbbellWeightMode: exercise.dumbbellWeightMode,
+          notes: null,
+          freeForm: true,
+        })
+      : exercise.loadKind === 'swimming'
+        ? JSON.stringify({
+            kind: 'swimming',
+            distanceMeters: 500,
+            durationSeconds: null,
+            poolLengthMeters: settings.preferredPoolLengthMeters ?? 25,
+            stroke: settings.preferredSwimStroke ?? 'breaststroke',
+            targetIntensity: null,
+            notes: null,
+            freeForm: true,
+          })
+        : exercise.loadKind === 'treadmill'
+          ? JSON.stringify({
+              kind: 'treadmill',
+              distanceMeters: 2500,
+              durationSeconds: 1800,
+              mode: 'walking',
+              targetSpeedKmh: null,
+              inclinePercent: null,
+              targetIntensity: null,
+              notes: null,
+              freeForm: true,
+            })
+          : JSON.stringify({
+              kind: 'bike',
+              distanceMeters: 10000,
+              durationSeconds: 1800,
+              resistanceLevel: 5,
+              targetIntensity: null,
+              notes: null,
+              freeForm: true,
+            });
 
   let resultItem: WorkoutItem = item;
 
   await db.withTransactionAsync(async () => {
-    if (!hasConfirmed && item.addSource === 'ADDED') {
+    if (!hasConfirmed && item.addSource === 'ADDED' && item.loadKind === exercise.loadKind) {
       resultItem = await updateWorkoutItem(db, {
         ...item,
         exerciseId: exercise.id,
         exerciseNameSnapshot: exercise.name,
+        loadKind: exercise.loadKind,
         equipmentId,
         equipmentSnapshotJson,
         muscleGroupsJson: JSON.stringify(exercise.muscles),
@@ -141,7 +187,7 @@ export async function replaceWorkoutExercise(
         sourceTemplateItemId: item.sourceTemplateItemId,
         logicalItemId: item.logicalItemId,
         exerciseNameSnapshot: exercise.name,
-        loadKind: 'strength',
+        loadKind: exercise.loadKind,
         muscleGroupsJson: JSON.stringify(exercise.muscles),
         equipmentSnapshotJson,
         planParamsJson: hasConfirmed ? planParamsJson : item.planParamsJson,
@@ -157,32 +203,36 @@ export async function replaceWorkoutExercise(
         updatedAt: now,
       };
       await insertWorkoutItem(db, replacement);
-      await insertStrengthSet(db, {
-        id: createId(),
-        workoutItemId: replacement.id,
-        setIndex: 1,
-        setType: 'WORKING',
-        planWeightKg: null,
-        planMinReps: null,
-        planMaxReps: null,
-        actualWeightKg: null,
-        actualReps: null,
-        weightOrigin: 'ABSENT',
-        repsOrigin: 'ABSENT',
-        weightAccountingMode: mapDumbbellMode(exercise.dumbbellWeightMode),
-        implementCount: exercise.dumbbellWeightMode ? 2 : null,
-        side: null,
-        rir: null,
-        rirIsFourPlus: false,
-        subjectiveEffort: null,
-        status: 'PLANNED',
-        equipmentId,
-        equipmentSnapshotJson,
-        performedAt: null,
-        comment: null,
-        createdAt: now,
-        updatedAt: now,
-      });
+      if (exercise.loadKind === 'strength') {
+        await insertStrengthSet(db, {
+          id: createId(),
+          workoutItemId: replacement.id,
+          setIndex: 1,
+          setType: 'WORKING',
+          planWeightKg: null,
+          planMinReps: null,
+          planMaxReps: null,
+          actualWeightKg: null,
+          actualReps: null,
+          weightOrigin: 'ABSENT',
+          repsOrigin: 'ABSENT',
+          weightAccountingMode: mapDumbbellMode(exercise.dumbbellWeightMode),
+          implementCount: exercise.dumbbellWeightMode ? 2 : null,
+          side: null,
+          rir: null,
+          rirIsFourPlus: false,
+          subjectiveEffort: null,
+          status: 'PLANNED',
+          equipmentId,
+          equipmentSnapshotJson,
+          performedAt: null,
+          comment: null,
+          createdAt: now,
+          updatedAt: now,
+        });
+      } else {
+        await createPlannedCardioSessionForItem(db, { item: replacement, now });
+      }
       resultItem = replacement;
       await setActiveWorkoutItemPreference(db, session.id, replacement.id, now);
     }
@@ -197,7 +247,7 @@ export async function replaceWorkoutExercise(
         toItemId: resultItem.id,
         newExerciseId: exercise.id,
         reason: input.reason ?? null,
-        preservedConfirmedSets: hasConfirmed,
+        preservedConfirmedResults: hasConfirmed,
       }),
       comment: null,
       createdAt: now,
@@ -366,7 +416,9 @@ export async function skipWorkoutItem(
   const now = input.now ?? nowIsoUtc();
   const { item, session } = await requireOpenSessionItem(db, input.workoutItemId);
   const sets = await listStrengthSetsByWorkoutItem(db, item.id);
-  const hasConfirmed = sets.some((set) => set.status === 'CONFIRMED');
+  const cardio = await getCardioSessionByWorkoutItem(db, item.id);
+  const hasConfirmed =
+    sets.some((set) => set.status === 'CONFIRMED') || cardio?.status === 'CONFIRMED';
 
   const updated = await updateWorkoutItem(db, {
     ...item,

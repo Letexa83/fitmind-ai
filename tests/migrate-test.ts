@@ -7,8 +7,10 @@ import {
 
 describe('миграции базы данных', () => {
   test('текущая версия схемы равна последней миграции', () => {
-    expect(DATABASE_VERSION).toBe(10);
-    expect(MIGRATIONS.map((item) => item.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(DATABASE_VERSION).toBe(11);
+    expect(MIGRATIONS.map((item) => item.version)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    ]);
     expect(MIGRATIONS.map((item) => item.name)).toEqual([
       '001_initial',
       '002_exercises_programs_schedule',
@@ -20,23 +22,28 @@ describe('миграции базы данных', () => {
       '008_session_reopen_events',
       '009_suggest_previous_results',
       '010_rest_timer_hierarchy',
+      '011_treadmill_load_kind',
     ]);
   });
 
-  test('с пустой базы применяются миграции 1–10', () => {
-    expect(listPendingMigrationVersions(0)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  test('с пустой базы применяются миграции 1–11', () => {
+    expect(listPendingMigrationVersions(0)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 
-  test('после версии 5 ожидаются миграции 6–10', () => {
-    expect(listPendingMigrationVersions(5)).toEqual([6, 7, 8, 9, 10]);
+  test('после версии 5 ожидаются миграции 6–11', () => {
+    expect(listPendingMigrationVersions(5)).toEqual([6, 7, 8, 9, 10, 11]);
   });
 
-  test('после версии 9 ожидается миграция 10', () => {
-    expect(listPendingMigrationVersions(9)).toEqual([10]);
+  test('после версии 9 ожидаются миграции 10–11', () => {
+    expect(listPendingMigrationVersions(9)).toEqual([10, 11]);
   });
 
-  test('после версии 10 ожидающие миграции пусты', () => {
-    expect(listPendingMigrationVersions(10)).toEqual([]);
+  test('после версии 10 ожидается миграция 11', () => {
+    expect(listPendingMigrationVersions(10)).toEqual([11]);
+  });
+
+  test('после версии 11 ожидающие миграции пусты', () => {
+    expect(listPendingMigrationVersions(11)).toEqual([]);
   });
 
   test('будущие версии применяются по одной, без перепрыгивания', () => {

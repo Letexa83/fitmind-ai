@@ -7,8 +7,11 @@ import type { WorkoutItemWithSets } from '@/features/workout/resolve-active-item
 
 const HIDDEN = new Set<string>(HIDDEN_WORKOUT_ITEM_STATUSES);
 
-function hasConfirmedSets(sets: readonly StrengthSet[]): boolean {
-  return sets.some((set) => set.status === 'CONFIRMED');
+function hasConfirmedFact(input: {
+  sets: readonly StrengthSet[];
+  cardioConfirmed?: boolean;
+}): boolean {
+  return input.sets.some((set) => set.status === 'CONFIRMED') || Boolean(input.cardioConfirmed);
 }
 
 /**
@@ -19,6 +22,7 @@ export function resolveUserFacingExerciseStatus(input: {
   item: WorkoutItem;
   sets: readonly StrengthSet[];
   isActive: boolean;
+  cardioConfirmed?: boolean;
 }): UserFacingExerciseStatus {
   if (input.isActive) {
     return 'ACTIVE';
@@ -36,7 +40,12 @@ export function resolveUserFacingExerciseStatus(input: {
       return 'PAUSED';
     case 'NOT_STARTED':
     default:
-      return hasConfirmedSets(input.sets) ? 'PAUSED' : 'NOT_STARTED';
+      return hasConfirmedFact({
+        sets: input.sets,
+        cardioConfirmed: input.cardioConfirmed,
+      })
+        ? 'PAUSED'
+        : 'NOT_STARTED';
   }
 }
 
@@ -76,6 +85,7 @@ export function partitionSessionExercises(
       item: view.item,
       sets: view.sets,
       isActive: false,
+      cardioConfirmed: view.cardio?.status === 'CONFIRMED',
     });
     if (status === 'PAUSED') {
       paused.push(view);

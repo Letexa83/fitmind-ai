@@ -63,6 +63,8 @@ describe('выбор активной карточки упражнения', ()
   const views: WorkoutItemWithSets[] = [
     {
       item: item({ id: '00000000-0000-4000-8000-000000000001', status: 'NOT_STARTED' }),
+      cardio: null,
+      cardioIntervals: [],
       sets: [
         set({ id: '00000000-0000-4000-8000-000000000101', setIndex: 1, status: 'PLANNED' }),
         set({ id: '00000000-0000-4000-8000-000000000102', setIndex: 2, status: 'PLANNED' }),
@@ -70,6 +72,8 @@ describe('выбор активной карточки упражнения', ()
     },
     {
       item: item({ id: '00000000-0000-4000-8000-000000000002', status: 'IN_PROGRESS' }),
+      cardio: null,
+      cardioIntervals: [],
       sets: [
         set({ id: '00000000-0000-4000-8000-000000000201', setIndex: 1, status: 'CONFIRMED' }),
         set({ id: '00000000-0000-4000-8000-000000000202', setIndex: 2, status: 'PLANNED' }),

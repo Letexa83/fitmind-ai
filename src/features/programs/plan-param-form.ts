@@ -1,5 +1,5 @@
 import type { Exercise } from '@/domain/exercises/schemas';
-import type { SwimStroke } from '@/domain/programs/constants';
+import type { SwimStroke, TreadmillMode } from '@/domain/programs/constants';
 import {
   planLoadParamsSchema,
   type PlanLoadParams,
@@ -22,6 +22,10 @@ export type PlanParamForm = {
   durationMinutes: string;
   resistanceLevel: string;
   bikeDistanceMeters: string;
+  treadmillDistanceKm: string;
+  treadmillMode: TreadmillMode;
+  treadmillIncline: string;
+  treadmillTargetSpeed: string;
 };
 
 export function emptyPlanParamForm(exercise: Exercise): PlanParamForm {
@@ -39,6 +43,10 @@ export function emptyPlanParamForm(exercise: Exercise): PlanParamForm {
     durationMinutes: '20',
     resistanceLevel: '5',
     bikeDistanceMeters: '5000',
+    treadmillDistanceKm: '2,5',
+    treadmillMode: 'walking',
+    treadmillIncline: '',
+    treadmillTargetSpeed: '',
   };
 }
 
@@ -71,6 +79,24 @@ export function planParamFormFromParams(params: PlanLoadParams): PlanParamForm {
       stroke: params.stroke,
     };
   }
+  if (params.kind === 'treadmill') {
+    return {
+      ...emptyPlanParamForm({ loadKind: 'treadmill' } as Exercise),
+      durationMinutes:
+        params.durationSeconds != null
+          ? String(Math.max(1, Math.round(params.durationSeconds / 60)))
+          : '',
+      treadmillDistanceKm:
+        params.distanceMeters != null
+          ? String(params.distanceMeters / 1000).replace('.', ',')
+          : '',
+      treadmillMode: params.mode,
+      treadmillIncline:
+        params.inclinePercent != null ? String(params.inclinePercent).replace('.', ',') : '',
+      treadmillTargetSpeed:
+        params.targetSpeedKmh != null ? String(params.targetSpeedKmh).replace('.', ',') : '',
+    };
+  }
   return {
     ...emptyPlanParamForm({ loadKind: 'bike' } as Exercise),
     bikeDistanceMeters: String(params.distanceMeters),
@@ -98,6 +124,46 @@ export function buildPlanParams(exercise: Exercise, form: PlanParamForm): PlanLo
       distanceMeters: parseRequiredInt(form.bikeDistanceMeters, 'Дистанция', 1, 500000),
       durationSeconds: minutes * 60,
       resistanceLevel: parseRequiredInt(form.resistanceLevel, 'Уровень нагрузки', 1, 40),
+      targetIntensity: null,
+      notes: null,
+    });
+  }
+  if (exercise.loadKind === 'treadmill') {
+    const durationText = form.durationMinutes.trim();
+    const durationSeconds =
+      durationText.length > 0
+        ? parseRequiredInt(form.durationMinutes, 'Длительность', 1, 300) * 60
+        : null;
+    const distanceText = form.treadmillDistanceKm.trim();
+    let distanceMeters: number | null = null;
+    if (distanceText.length > 0) {
+      const km = parseDecimalInput(distanceText);
+      if (km === null || km <= 0 || km > 500) {
+        throw new Error('Дистанция: число км больше 0.');
+      }
+      distanceMeters = Math.round(km * 1000);
+    }
+    let inclinePercent: number | null = null;
+    if (form.treadmillIncline.trim().length > 0) {
+      inclinePercent = parseDecimalInput(form.treadmillIncline);
+      if (inclinePercent === null || inclinePercent < -30 || inclinePercent > 40) {
+        throw new Error('Наклон: от −30 до 40 %.');
+      }
+    }
+    let targetSpeedKmh: number | null = null;
+    if (form.treadmillTargetSpeed.trim().length > 0) {
+      targetSpeedKmh = parseDecimalInput(form.treadmillTargetSpeed);
+      if (targetSpeedKmh === null || targetSpeedKmh < 0 || targetSpeedKmh > 40) {
+        throw new Error('Скорость: от 0 до 40 км/ч.');
+      }
+    }
+    return planLoadParamsSchema.parse({
+      kind: 'treadmill',
+      distanceMeters,
+      durationSeconds,
+      mode: form.treadmillMode,
+      targetSpeedKmh,
+      inclinePercent,
       targetIntensity: null,
       notes: null,
     });

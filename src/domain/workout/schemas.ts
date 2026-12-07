@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { LOAD_KINDS } from '@/domain/exercises/constants';
 import { planLoadParamsSchema } from '@/domain/programs/load-params';
 import {
+  CARDIO_SESSION_STATUSES,
+  CARDIO_TOTALS_SOURCES,
   PLAN_SNAPSHOT_SCHEMA_VERSION,
   REST_TIMER_STATUSES,
   STRENGTH_SET_STATUSES,
@@ -15,6 +17,7 @@ import {
   WORKOUT_SESSION_SOURCES,
   WORKOUT_SESSION_STATUSES,
 } from '@/domain/workout/constants';
+import { SWIM_STROKES } from '@/domain/programs/constants';
 
 const optionalText = (max: number) => z.string().trim().max(max).nullable();
 const localDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -155,6 +158,42 @@ export const strengthSetSchema = z.object({
 });
 
 export type StrengthSet = z.infer<typeof strengthSetSchema>;
+
+export const cardioSessionStatusSchema = z.enum(CARDIO_SESSION_STATUSES);
+export const cardioTotalsSourceSchema = z.enum(CARDIO_TOTALS_SOURCES);
+
+export const cardioSessionSchema = z.object({
+  id: z.string().uuid(),
+  workoutItemId: z.string().uuid(),
+  loadKind: z.enum(['swimming', 'bike', 'treadmill']),
+  planParamsJson: z.string().min(2).nullable(),
+  actualParamsJson: z.string().min(2),
+  totalsSource: cardioTotalsSourceSchema,
+  status: cardioSessionStatusSchema,
+  performedAt: z.string().min(1).nullable(),
+  comment: optionalText(2000),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+
+export type CardioSession = z.infer<typeof cardioSessionSchema>;
+
+export const cardioIntervalSchema = z.object({
+  id: z.string().uuid(),
+  cardioSessionId: z.string().uuid(),
+  sortOrder: z.number().int().min(0).max(500),
+  title: z.string().trim().max(120).nullable(),
+  distanceMeters: z.number().min(0).max(100000).nullable(),
+  durationSeconds: z.number().int().min(0).max(86400).nullable(),
+  stroke: z.enum(SWIM_STROKES).nullable(),
+  intensity: z.number().int().min(1).max(10).nullable(),
+  fatigue: z.number().int().min(1).max(5).nullable(),
+  comment: optionalText(1000),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+
+export type CardioInterval = z.infer<typeof cardioIntervalSchema>;
 
 export const workoutSessionEventSchema = z.object({
   id: z.string().uuid(),

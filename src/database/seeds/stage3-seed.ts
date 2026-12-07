@@ -79,12 +79,12 @@ async function seedSystemReasons(db: SQLiteDatabase, now: string): Promise<void>
   await setAppDataFlag(db, STAGE3_REASONS_FLAG, '1', now);
 }
 
+/**
+ * Досеивает отсутствующие starter-упражнения по catalog_key.
+ * Не перезаписывает существующие карточки (в т.ч. пользовательские).
+ * Повторный запуск безопасен; новые ключи (например treadmill) появляются при обновлении.
+ */
 async function seedStarterExercises(db: SQLiteDatabase, now: string): Promise<void> {
-  const flag = await getAppDataFlag(db, STAGE3_STARTER_EXERCISES_FLAG);
-  if (flag === '1') {
-    return;
-  }
-
   for (const definition of STARTER_EXERCISES) {
     const existing = await getExerciseByCatalogKey(db, definition.catalogKey);
     if (existing) {
@@ -96,7 +96,7 @@ async function seedStarterExercises(db: SQLiteDatabase, now: string): Promise<vo
   await setAppDataFlag(db, STAGE3_STARTER_EXERCISES_FLAG, '1', now);
 }
 
-/** Системные причины и 11 стартовых упражнений. Повторный запуск ничего не добавляет. */
+/** Системные причины и стартовые упражнения. Повторный запуск ничего не дублирует. */
 export async function seedStage3ReferenceData(db: SQLiteDatabase): Promise<void> {
   const now = nowIsoUtc();
   await seedSystemReasons(db, now);

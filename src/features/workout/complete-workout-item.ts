@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { getCardioSessionByWorkoutItem } from '@/database/repositories/cardio-sessions-repository';
 import { listStrengthSetsByWorkoutItem } from '@/database/repositories/strength-sets-repository';
 import {
   getWorkoutItem,
@@ -7,14 +8,16 @@ import {
 } from '@/database/repositories/workout-items-repository';
 import { getWorkoutSession } from '@/database/repositories/workout-sessions-repository';
 import { appendWorkoutSessionEvent } from '@/database/repositories/workout-session-events-repository';
+import { cardioActualParamsSchema } from '@/domain/workout/cardio-params';
+import { resolveCardioItemCompletionStatus } from '@/domain/workout/cardio-completion';
 import type { WorkoutItem } from '@/domain/workout/schemas';
 import { createId } from '@/utils/id';
 import { nowIsoUtc } from '@/utils/datetime';
 
 /**
- * Минимальное завершение упражнения (4.1).
+ * Явное завершение упражнения.
  * Не отмечает невыполненные подходы как выполненные.
- * Не меняет другие элементы сессии.
+ * Для кардио: CONFIRMED факт обязателен; COMPLETED/PARTIAL — по соответствию плану.
  */
 export async function completeWorkoutItem(
   db: SQLiteDatabase,
@@ -34,16 +37,53 @@ export async function completeWorkoutItem(
     throw new Error('Завершить упражнение можно только в незавершённой тренировке.');
   }
 
-  const sets = await listStrengthSetsByWorkoutItem(db, item.id);
-  const working = sets.filter((set) => set.setType === 'WORKING');
-  const confirmedWorking = working.filter((set) => set.status === 'CONFIRMED');
+  let nextStatus: 'COMPLETED' | 'PARTIAL' = 'PARTIAL';
+  let payload: Record<string, unknown> = {
+    kind: 'item_completed',
+    workoutItemId: item.id,
+  };
 
-  if (item.loadKind === 'strength' && confirmedWorking.length === 0 && working.length > 0) {
-    throw new Error('Нет подтверждённых подходов. Подтвердите результат или пропустите упражнение позже.');
+  if (item.loadKind === 'strength') {
+    const sets = await listStrengthSetsByWorkoutItem(db, item.id);
+    const working = sets.filter((set) => set.setType === 'WORKING');
+    const confirmedWorking = working.filter((set) => set.status === 'CONFIRMED');
+
+    if (confirmedWorking.length === 0 && working.length > 0) {
+      throw new Error(
+        'Нет подтверждённых подходов. Подтвердите результат или пропустите упражнение позже.',
+      );
+    }
+
+    nextStatus =
+      working.length > 0 && confirmedWorking.length >= working.length ? 'COMPLETED' : 'PARTIAL';
+    payload = {
+      ...payload,
+      status: nextStatus,
+      confirmedWorking: confirmedWorking.length,
+      plannedWorking: working.length,
+    };
+  } else if (item.loadKind === 'swimming' || item.loadKind === 'bike' || item.loadKind === 'treadmill') {
+    const cardio = await getCardioSessionByWorkoutItem(db, item.id);
+    if (!cardio || cardio.status !== 'CONFIRMED') {
+      throw new Error(
+        'Нет подтверждённого кардиорезультата. Сохраните факт или пропустите упражнение.',
+      );
+    }
+    const actual = cardioActualParamsSchema.parse(JSON.parse(cardio.actualParamsJson));
+    nextStatus = resolveCardioItemCompletionStatus({
+      addSource: item.addSource,
+      planParamsJson: item.planParamsJson,
+      actual,
+    });
+    payload = {
+      ...payload,
+      status: nextStatus,
+      cardioSessionId: cardio.id,
+      loadKind: item.loadKind,
+    };
+  } else {
+    throw new Error('Неизвестный тип упражнения.');
   }
-
-  const nextStatus =
-    working.length > 0 && confirmedWorking.length >= working.length ? 'COMPLETED' : 'PARTIAL';
 
   let updated = item;
   await db.withTransactionAsync(async () => {
@@ -57,13 +97,7 @@ export async function completeWorkoutItem(
       workoutSessionId: session.id,
       eventType: 'MANUAL_EDIT',
       occurredAt: now,
-      payloadJson: JSON.stringify({
-        kind: 'item_completed',
-        workoutItemId: item.id,
-        status: nextStatus,
-        confirmedWorking: confirmedWorking.length,
-        plannedWorking: working.length,
-      }),
+      payloadJson: JSON.stringify(payload),
       comment: null,
       createdAt: now,
     });

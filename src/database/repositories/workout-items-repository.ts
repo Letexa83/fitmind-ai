@@ -132,6 +132,18 @@ export async function insertWorkoutItem(
   return parsed;
 }
 
+export async function deleteWorkoutItem(db: SQLiteDatabase, id: string): Promise<void> {
+  const current = await getWorkoutItem(db, id);
+  if (!current) {
+    throw new Error('Элемент тренировки не найден.');
+  }
+  try {
+    await db.runAsync('DELETE FROM workout_items WHERE id = ?', id);
+  } catch (error) {
+    rethrowConstraint(error, 'Не удалось удалить упражнение из тренировки.');
+  }
+}
+
 export async function updateWorkoutItem(
   db: SQLiteDatabase,
   item: WorkoutItem,

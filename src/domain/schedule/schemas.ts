@@ -16,6 +16,7 @@ import {
   planLoadParamsSchema,
   strengthPlanParamsSchema,
   swimmingPlanParamsSchema,
+  treadmillPlanParamsSchema,
 } from '@/domain/programs/load-params';
 
 const optionalText = (max: number) => z.string().trim().max(max).nullable();
@@ -158,4 +159,5 @@ export {
   planLoadParamsSchema,
   strengthPlanParamsSchema,
   swimmingPlanParamsSchema,
+  treadmillPlanParamsSchema,
 };

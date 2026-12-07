@@ -10,8 +10,11 @@ import {
 } from '@/database/repositories/workout-items-repository';
 import { getWorkoutSession } from '@/database/repositories/workout-sessions-repository';
 import { appendWorkoutSessionEvent } from '@/database/repositories/workout-session-events-repository';
+import { getAppSettings } from '@/database/repositories/settings-repository';
+import { isCardioLoadKind, type LoadKind } from '@/domain/exercises/constants';
 import type { StrengthSet, WorkoutItem } from '@/domain/workout/schemas';
 import { setActiveWorkoutItemPreference } from '@/features/workout/active-item-preference';
+import { createPlannedCardioSessionForItem } from '@/features/workout/create-cardio-session';
 import { addStrengthSetToItem } from '@/features/workout/manage-strength-sets';
 import { createId } from '@/utils/id';
 import { nowIsoUtc } from '@/utils/datetime';
@@ -28,9 +31,69 @@ function mapDumbbellMode(
   return 'UNSUPPORTED';
 }
 
+function freePlanParamsJson(
+  loadKind: LoadKind,
+  input: {
+    dumbbellWeightMode: 'per_dumbbell' | 'pair_total' | null;
+    preferredPoolLengthMeters: number | null;
+    preferredSwimStroke: string | null;
+  },
+): string {
+  if (loadKind === 'strength') {
+    return JSON.stringify({
+      kind: 'strength',
+      sets: 0,
+      minReps: 1,
+      maxReps: 1,
+      weightKg: null,
+      restSeconds: null,
+      warmupRestSeconds: null,
+      autoStartRestTimer: null,
+      targetRir: null,
+      dumbbellWeightMode: input.dumbbellWeightMode,
+      notes: null,
+      freeForm: true,
+    });
+  }
+  if (loadKind === 'swimming') {
+    return JSON.stringify({
+      kind: 'swimming',
+      distanceMeters: 500,
+      durationSeconds: null,
+      poolLengthMeters: input.preferredPoolLengthMeters ?? 25,
+      stroke: input.preferredSwimStroke ?? 'breaststroke',
+      targetIntensity: null,
+      notes: null,
+      freeForm: true,
+    });
+  }
+  if (loadKind === 'treadmill') {
+    return JSON.stringify({
+      kind: 'treadmill',
+      distanceMeters: 2500,
+      durationSeconds: 1800,
+      mode: 'walking',
+      targetSpeedKmh: null,
+      inclinePercent: null,
+      targetIntensity: null,
+      notes: null,
+      freeForm: true,
+    });
+  }
+  return JSON.stringify({
+    kind: 'bike',
+    distanceMeters: 10000,
+    durationSeconds: 1800,
+    resistanceLevel: 5,
+    targetIntensity: null,
+    notes: null,
+    freeForm: true,
+  });
+}
+
 /**
  * Добавляет упражнение в активную (в т.ч. свободную) сессию.
- * Не создаёт программу/шаблон/календарь. Для силы сразу готовит один пустой подход.
+ * Не создаёт программу/шаблон/календарь.
  */
 export async function addExerciseToSession(
   db: SQLiteDatabase,
@@ -51,10 +114,8 @@ export async function addExerciseToSession(
   if (!exercise || exercise.isArchived) {
     throw new Error('Упражнение не найдено или в архиве.');
   }
-  if (exercise.loadKind !== 'strength') {
-    throw new Error(
-      'В этой итерации в свободную тренировку можно добавить только силовое упражнение. Кардио — в 4.3.',
-    );
+  if (exercise.loadKind !== 'strength' && !isCardioLoadKind(exercise.loadKind)) {
+    throw new Error('Этот тип упражнения пока нельзя добавить в тренировку.');
   }
 
   const equipmentId = input.equipmentId ?? null;
@@ -63,23 +124,15 @@ export async function addExerciseToSession(
     throw new Error('Выбранное оборудование не найдено.');
   }
 
+  const settings = await getAppSettings(db);
   const existing = await listWorkoutItemsBySession(db, session.id);
   const nextOrder =
     existing.reduce((max, item) => Math.max(max, item.actualSortOrder, item.planSortOrder), -1) + 1;
 
-  const planParamsJson = JSON.stringify({
-    kind: 'strength',
-    sets: 0,
-    minReps: 1,
-    maxReps: 1,
-    weightKg: null,
-    restSeconds: null,
-    warmupRestSeconds: null,
-    autoStartRestTimer: null,
-    targetRir: null,
+  const planParamsJson = freePlanParamsJson(exercise.loadKind, {
     dumbbellWeightMode: exercise.dumbbellWeightMode,
-    notes: null,
-    freeForm: true,
+    preferredPoolLengthMeters: settings.preferredPoolLengthMeters,
+    preferredSwimStroke: settings.preferredSwimStroke,
   });
 
   const item: WorkoutItem = {
@@ -90,7 +143,7 @@ export async function addExerciseToSession(
     sourceTemplateItemId: null,
     logicalItemId: createId(),
     exerciseNameSnapshot: exercise.name,
-    loadKind: 'strength',
+    loadKind: exercise.loadKind,
     muscleGroupsJson: JSON.stringify(exercise.muscles),
     equipmentSnapshotJson: equipment
       ? JSON.stringify({
@@ -117,32 +170,36 @@ export async function addExerciseToSession(
 
   await db.withTransactionAsync(async () => {
     await insertWorkoutItem(db, item);
-    await insertStrengthSet(db, {
-      id: createId(),
-      workoutItemId: item.id,
-      setIndex: 1,
-      setType: 'WORKING',
-      planWeightKg: null,
-      planMinReps: null,
-      planMaxReps: null,
-      actualWeightKg: null,
-      actualReps: null,
-      weightOrigin: 'ABSENT',
-      repsOrigin: 'ABSENT',
-      weightAccountingMode: mapDumbbellMode(exercise.dumbbellWeightMode),
-      implementCount: exercise.dumbbellWeightMode ? 2 : null,
-      side: null,
-      rir: null,
-      rirIsFourPlus: false,
-      subjectiveEffort: null,
-      status: 'PLANNED',
-      equipmentId,
-      equipmentSnapshotJson: item.equipmentSnapshotJson,
-      performedAt: null,
-      comment: null,
-      createdAt: now,
-      updatedAt: now,
-    });
+    if (exercise.loadKind === 'strength') {
+      await insertStrengthSet(db, {
+        id: createId(),
+        workoutItemId: item.id,
+        setIndex: 1,
+        setType: 'WORKING',
+        planWeightKg: null,
+        planMinReps: null,
+        planMaxReps: null,
+        actualWeightKg: null,
+        actualReps: null,
+        weightOrigin: 'ABSENT',
+        repsOrigin: 'ABSENT',
+        weightAccountingMode: mapDumbbellMode(exercise.dumbbellWeightMode),
+        implementCount: exercise.dumbbellWeightMode ? 2 : null,
+        side: null,
+        rir: null,
+        rirIsFourPlus: false,
+        subjectiveEffort: null,
+        status: 'PLANNED',
+        equipmentId,
+        equipmentSnapshotJson: item.equipmentSnapshotJson,
+        performedAt: null,
+        comment: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } else {
+      await createPlannedCardioSessionForItem(db, { item, now });
+    }
     await appendWorkoutSessionEvent(db, {
       id: createId(),
       workoutSessionId: session.id,
@@ -153,6 +210,7 @@ export async function addExerciseToSession(
         exerciseId: exercise.id,
         equipmentId,
         source: 'ADDED',
+        loadKind: exercise.loadKind,
       }),
       comment: null,
       createdAt: now,
@@ -181,7 +239,6 @@ export async function addWorkingSetToItem(
     throw new Error('Подходы доступны только для силовых упражнений.');
   }
 
-  // Предлагаем предыдущие фактические значения через общий путь добавления.
   return addStrengthSetToItem(db, {
     workoutItemId,
     setType: 'WORKING',

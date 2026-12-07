@@ -26,6 +26,7 @@ const STARTER_NAMES = [
   'Тяга гантели к поясу',
   'Плавание брассом',
   'Велотренажёр',
+  'Беговая дорожка',
 ];
 
 const REASON_CODES = [
@@ -81,7 +82,7 @@ describe('данные этапа 3', () => {
     expect(MIGRATION_002_SQL).toContain('idx_program_versions_one_draft');
   });
 
-  test('стартовый справочник — ровно 11 согласованных упражнений', () => {
+  test('стартовый справочник — 12 согласованных упражнений', () => {
     expect(STARTER_EXERCISES.map((item) => item.name)).toEqual(STARTER_NAMES);
 
     STARTER_EXERCISES.forEach((definition, index) => {

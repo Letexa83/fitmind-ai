@@ -130,5 +130,26 @@ export type WorkoutSessionEventType = (typeof WORKOUT_SESSION_EVENT_TYPES)[numbe
 export const REST_TIMER_STATUSES = ['RUNNING', 'PAUSED', 'COMPLETED', 'CANCELLED'] as const;
 export type RestTimerStatus = (typeof REST_TIMER_STATUSES)[number];
 
+export const CARDIO_SESSION_STATUSES = ['PLANNED', 'CONFIRMED', 'CANCELLED'] as const;
+export type CardioSessionStatus = (typeof CARDIO_SESSION_STATUSES)[number];
+
+export const CARDIO_TOTALS_SOURCES = ['AGGREGATE', 'SEGMENTS'] as const;
+export type CardioTotalsSource = (typeof CARDIO_TOTALS_SOURCES)[number];
+
+export const CARDIO_SEGMENT_PRESETS = [
+  'warmup',
+  'main',
+  'cooldown',
+  'custom',
+] as const;
+export type CardioSegmentPreset = (typeof CARDIO_SEGMENT_PRESETS)[number];
+
+export const CARDIO_SEGMENT_PRESET_LABEL: Record<CardioSegmentPreset, string> = {
+  warmup: 'Разминка',
+  main: 'Основная дистанция',
+  cooldown: 'Заминка',
+  custom: 'Сегмент',
+};
+
 /** Версия JSON-схемы снимка плана. */
 export const PLAN_SNAPSHOT_SCHEMA_VERSION = 1 as const;

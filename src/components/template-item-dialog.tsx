@@ -9,7 +9,12 @@ import { listEquipmentForExercise } from '@/database/repositories/equipment-repo
 import { getExercise, listExercises } from '@/database/repositories/exercises-repository';
 import type { Equipment } from '@/domain/equipment/schemas';
 import type { Exercise } from '@/domain/exercises/schemas';
-import { SWIM_STROKE_LABEL, type SwimStroke } from '@/domain/programs/constants';
+import {
+  SWIM_STROKE_LABEL,
+  TREADMILL_MODE_LABEL,
+  type SwimStroke,
+  type TreadmillMode,
+} from '@/domain/programs/constants';
 import type { WorkoutTemplateItem } from '@/domain/programs/schemas';
 import { addExerciseToDraftDay, updateDraftDayItem } from '@/features/programs/draft-days';
 import {
@@ -22,6 +27,10 @@ import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import { errorMessage } from '@/utils/error-message';
 
 const STROKE_OPTIONS = Object.entries(SWIM_STROKE_LABEL).map(([id, label]) => ({ id, label }));
+const TREADMILL_MODE_OPTIONS = Object.entries(TREADMILL_MODE_LABEL).map(([id, label]) => ({
+  id,
+  label,
+}));
 
 type TemplateItemDialogProps = {
   templateId: string | null;
@@ -262,6 +271,47 @@ function ParamFields({
           value={form.bikeDistanceMeters}
           onChangeText={(bikeDistanceMeters) => onChange({ ...form, bikeDistanceMeters })}
           keyboardType="numeric"
+        />
+      </View>
+    );
+  }
+
+  if (exercise.loadKind === 'treadmill') {
+    return (
+      <View style={styles.params}>
+        <OptionChips
+          title="Режим"
+          options={TREADMILL_MODE_OPTIONS}
+          selectedIds={[form.treadmillMode]}
+          onToggle={(id) => onChange({ ...form, treadmillMode: id as TreadmillMode })}
+        />
+        <FormField
+          label="Минуты"
+          value={form.durationMinutes}
+          onChangeText={(durationMinutes) => onChange({ ...form, durationMinutes })}
+          keyboardType="numeric"
+          helperText="Можно оставить пустым, если задана дистанция."
+        />
+        <FormField
+          label="Дистанция, км"
+          value={form.treadmillDistanceKm}
+          onChangeText={(treadmillDistanceKm) => onChange({ ...form, treadmillDistanceKm })}
+          keyboardType="decimal"
+          helperText="Можно оставить пустым, если задано время."
+        />
+        <FormField
+          label="Наклон, %"
+          value={form.treadmillIncline}
+          onChangeText={(treadmillIncline) => onChange({ ...form, treadmillIncline })}
+          keyboardType="decimal"
+          helperText="Необязательно. 0 — допустимое значение."
+        />
+        <FormField
+          label="Целевая скорость, км/ч"
+          value={form.treadmillTargetSpeed}
+          onChangeText={(treadmillTargetSpeed) => onChange({ ...form, treadmillTargetSpeed })}
+          keyboardType="decimal"
+          helperText="Необязательно."
         />
       </View>
     );

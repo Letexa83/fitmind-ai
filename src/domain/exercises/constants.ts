@@ -6,6 +6,7 @@ export const EXERCISE_CATEGORIES = [
   'cables',
   'swimming',
   'bike',
+  'treadmill',
   'other_cardio',
 ] as const;
 
@@ -19,17 +20,26 @@ export const EXERCISE_CATEGORY_LABEL: Record<ExerciseCategory, string> = {
   cables: 'Блоки и кроссоверы',
   swimming: 'Плавание',
   bike: 'Велотренажёр',
+  treadmill: 'Беговая дорожка',
   other_cardio: 'Прочее кардио',
 };
 
 /** Тип измеряемой нагрузки. Чужие поля другого типа в плане не требуются. */
-export const LOAD_KINDS = ['strength', 'swimming', 'bike'] as const;
+export const LOAD_KINDS = ['strength', 'swimming', 'bike', 'treadmill'] as const;
 export type LoadKind = (typeof LOAD_KINDS)[number];
+
+export const CARDIO_LOAD_KINDS = ['swimming', 'bike', 'treadmill'] as const;
+export type CardioLoadKind = (typeof CARDIO_LOAD_KINDS)[number];
+
+export function isCardioLoadKind(loadKind: string): loadKind is CardioLoadKind {
+  return (CARDIO_LOAD_KINDS as readonly string[]).includes(loadKind);
+}
 
 export const LOAD_KIND_LABEL: Record<LoadKind, string> = {
   strength: 'Силовая',
   swimming: 'Плавание',
   bike: 'Велотренажёр',
+  treadmill: 'Беговая дорожка',
 };
 
 export const MUSCLE_ROLES = ['primary', 'secondary'] as const;

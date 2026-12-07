@@ -67,9 +67,16 @@ export function WorkoutCard({
           <WorkoutStatusRow status={userStatus} note={statusNote} />
           {showMetrics && metrics ? (
             <View style={styles.metrics}>
-              <Text variant="labelSmall" style={{ color: palette.textMuted }}>
-                {`${durationLabel} · упр. ${metrics.completedExerciseCount} · подх. ${metrics.confirmedSetCount}`}
-              </Text>
+              {isActive ? (
+                <Text variant="labelSmall" style={{ color: palette.textMuted }}>
+                  {`${durationLabel} · упр. ${metrics.completedExerciseCount} · подх. ${metrics.confirmedStrengthSets}`}
+                </Text>
+              ) : null}
+              {metrics.activitySummary ? (
+                <Text variant="labelSmall" style={{ color: palette.textMuted }} numberOfLines={2}>
+                  {metrics.activitySummary}
+                </Text>
+              ) : null}
               {metrics.plannedExerciseCount != null && metrics.plannedCompletedCount != null ? (
                 <Text variant="labelSmall" style={{ color: palette.textMuted }}>
                   {`План: ${metrics.plannedCompletedCount}/${metrics.plannedExerciseCount}`}

@@ -3,7 +3,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 /**
  * Миграция 9: настройка «предлагать предыдущие результаты».
  * Существующие значения пользователя не перезаписываются.
- * Фотографии остаются на миграции 010.
+ * Фотографии остаются на миграции 012.
  */
 export async function applyMigration009(db: SQLiteDatabase): Promise<void> {
   await db.execAsync(`

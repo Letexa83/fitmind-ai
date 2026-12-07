@@ -12,11 +12,51 @@ function completionAlertMessage(summary: {
   remainingItems: number;
   canCompleteFully: boolean;
   canCompletePartially: boolean;
+  confirmedStrengthSets: number;
+  swimDistanceMeters: number | null;
+  swimDurationSeconds: number | null;
+  bikeDistanceMeters: number | null;
+  bikeDurationSeconds: number | null;
+  treadmillDistanceMeters: number | null;
+  treadmillDurationSeconds: number | null;
 }): string {
   const lines = [
     `Подтверждено результатов: ${summary.confirmedResults}.`,
     `Упражнений выполнено: ${summary.completedItems}.`,
   ];
+  if (summary.confirmedStrengthSets > 0) {
+    lines.push(`Силовые подходы: ${summary.confirmedStrengthSets}.`);
+  }
+  if (summary.swimDistanceMeters != null || summary.swimDurationSeconds != null) {
+    const swim: string[] = [];
+    if (summary.swimDistanceMeters != null) {
+      swim.push(`${Math.round(summary.swimDistanceMeters)} м`);
+    }
+    if (summary.swimDurationSeconds != null) {
+      swim.push(`${Math.round(summary.swimDurationSeconds / 60)} мин`);
+    }
+    lines.push(`Плавание: ${swim.join(' · ')}.`);
+  }
+  if (summary.bikeDistanceMeters != null || summary.bikeDurationSeconds != null) {
+    const bike: string[] = [];
+    if (summary.bikeDistanceMeters != null) {
+      bike.push(`${Math.round((summary.bikeDistanceMeters / 1000) * 10) / 10} км`);
+    }
+    if (summary.bikeDurationSeconds != null) {
+      bike.push(`${Math.round(summary.bikeDurationSeconds / 60)} мин`);
+    }
+    lines.push(`Велотренажёр: ${bike.join(' · ')}.`);
+  }
+  if (summary.treadmillDistanceMeters != null || summary.treadmillDurationSeconds != null) {
+    const treadmill: string[] = [];
+    if (summary.treadmillDistanceMeters != null) {
+      treadmill.push(`${Math.round((summary.treadmillDistanceMeters / 1000) * 10) / 10} км`);
+    }
+    if (summary.treadmillDurationSeconds != null) {
+      treadmill.push(`${Math.round(summary.treadmillDurationSeconds / 60)} мин`);
+    }
+    lines.push(`Беговая дорожка: ${treadmill.join(' · ')}.`);
+  }
   if (summary.remainingItems > 0) {
     lines.push(`Осталось элементов: ${summary.remainingItems}.`);
   }

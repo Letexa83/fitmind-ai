@@ -2,12 +2,15 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { insertWorkoutItem } from '@/database/repositories/workout-items-repository';
 import { insertStrengthSet } from '@/database/repositories/strength-sets-repository';
+import { isCardioLoadKind } from '@/domain/exercises/constants';
 import type { PlanSnapshot, WorkoutItem } from '@/domain/workout/schemas';
+import { createPlannedCardioSessionForItem } from '@/features/workout/create-cardio-session';
 import { createId } from '@/utils/id';
 
 /**
  * Создаёт элементы сессии из снимка плана.
  * Для силовых — черновые PLANNED подходы (не CONFIRMED).
+ * Для кардио — PLANNED cardio_session в той же транзакции вызывающей стороны.
  */
 export async function createSessionItemsFromSnapshot(
   db: SQLiteDatabase,
@@ -45,6 +48,10 @@ export async function createSessionItemsFromSnapshot(
     };
     await insertWorkoutItem(db, item);
     created.push(item);
+
+    if (isCardioLoadKind(planItem.loadKind)) {
+      await createPlannedCardioSessionForItem(db, { item, now: input.now });
+    }
 
     if (planItem.planParams.kind === 'strength') {
       const sets = planItem.planParams.sets;

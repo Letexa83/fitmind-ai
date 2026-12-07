@@ -138,4 +138,13 @@ export const STARTER_EXERCISES: readonly StarterExerciseDefinition[] = [
     recommendedRestSeconds: null,
     muscles: [{ muscleGroup: 'endurance', role: 'primary' }],
   },
+  {
+    catalogKey: 'treadmill',
+    name: 'Беговая дорожка',
+    category: 'treadmill',
+    loadKind: 'treadmill',
+    dumbbellWeightMode: null,
+    recommendedRestSeconds: null,
+    muscles: [{ muscleGroup: 'endurance', role: 'primary' }],
+  },
 ];

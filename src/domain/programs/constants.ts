@@ -38,6 +38,15 @@ export const SWIM_STROKE_LABEL: Record<SwimStroke, string> = {
   freestyle: 'Кроль',
   backstroke: 'На спине',
   butterfly: 'Баттерфляй',
-  mixed: 'Комплекс',
+  mixed: 'Смешанный',
   other: 'Другой',
+};
+
+export const TREADMILL_MODES = ['walking', 'running', 'mixed'] as const;
+export type TreadmillMode = (typeof TREADMILL_MODES)[number];
+
+export const TREADMILL_MODE_LABEL: Record<TreadmillMode, string> = {
+  walking: 'Ходьба',
+  running: 'Бег',
+  mixed: 'Смешанный',
 };

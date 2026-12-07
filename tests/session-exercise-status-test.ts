@@ -66,6 +66,18 @@ function set(
   };
 }
 
+function view(input: {
+  item: WorkoutItem;
+  sets: StrengthSet[];
+}): WorkoutItemWithSets {
+  return {
+    item: input.item,
+    sets: input.sets,
+    cardio: null,
+    cardioIntervals: [],
+  };
+}
+
 describe('пользовательский статус упражнения сессии', () => {
   test('выбранное незавершённое = ACTIVE', () => {
     expect(
@@ -126,14 +138,14 @@ describe('пользовательский статус упражнения с�
 
 describe('разделение списка упражнений сессии', () => {
   const views: WorkoutItemWithSets[] = [
-    {
+    view({
       item: item({ id: '00000000-0000-4000-8000-000000000001', status: 'COMPLETED', planSortOrder: 0 }),
       sets: [
         set({ id: 'c1', setIndex: 1, status: 'CONFIRMED' }),
         set({ id: 'c2', setIndex: 2, status: 'CONFIRMED' }),
       ],
-    },
-    {
+    }),
+    view({
       item: item({
         id: '00000000-0000-4000-8000-000000000002',
         status: 'IN_PROGRESS',
@@ -143,39 +155,39 @@ describe('разделение списка упражнений сессии', 
         set({ id: 'p1', setIndex: 1, status: 'CONFIRMED' }),
         set({ id: 'p2', setIndex: 2, status: 'PLANNED' }),
       ],
-    },
-    {
+    }),
+    view({
       item: item({
         id: '00000000-0000-4000-8000-000000000003',
         status: 'NOT_STARTED',
         planSortOrder: 2,
       }),
       sets: [set({ id: 'n1', setIndex: 1, status: 'PLANNED' })],
-    },
-    {
+    }),
+    view({
       item: item({ id: '00000000-0000-4000-8000-000000000004', status: 'SKIPPED', planSortOrder: 3 }),
       sets: [],
-    },
-    {
+    }),
+    view({
       item: item({ id: '00000000-0000-4000-8000-000000000005', status: 'PARTIAL', planSortOrder: 4 }),
       sets: [set({ id: 'x1', setIndex: 1, status: 'CONFIRMED' })],
-    },
-    {
+    }),
+    view({
       item: item({
         id: '00000000-0000-4000-8000-000000000006',
         status: 'REPLACED',
         planSortOrder: 5,
       }),
       sets: [],
-    },
-    {
+    }),
+    view({
       item: item({
         id: '00000000-0000-4000-8000-000000000007',
         status: 'NOT_STARTED',
         planSortOrder: 6,
       }),
       sets: [set({ id: 'n2', setIndex: 1, status: 'PLANNED' })],
-    },
+    }),
   ];
 
   test('скрывает COMPLETED/PARTIAL/SKIPPED/REPLACED; paused выше notStarted', () => {
@@ -217,10 +229,10 @@ describe('разделение списка упражнений сессии', 
   test('после последнего незавершённого next = null (не автораскрывает completed)', () => {
     const onlyOneWorking: WorkoutItemWithSets[] = [
       views[0]!,
-      {
+      view({
         item: item({ id: '00000000-0000-4000-8000-000000000002', status: 'IN_PROGRESS' }),
         sets: [set({ id: 'p1', setIndex: 1, status: 'CONFIRMED' })],
-      },
+      }),
       views[3]!,
     ];
     expect(

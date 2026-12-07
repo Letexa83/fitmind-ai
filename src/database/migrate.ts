@@ -10,6 +10,7 @@ import { applyMigration007 } from './migrations/007_workout_settings';
 import { applyMigration008 } from './migrations/008_session_reopen_events';
 import { applyMigration009 } from './migrations/009_suggest_previous_results';
 import { applyMigration010 } from './migrations/010_rest_timer_hierarchy';
+import { applyMigration011 } from './migrations/011_treadmill_load_kind';
 import { seedStage3ReferenceData } from './seeds/stage3-seed';
 
 export type MigrationStep = {
@@ -69,6 +70,11 @@ export const MIGRATIONS: readonly MigrationStep[] = [
     version: 10,
     name: '010_rest_timer_hierarchy',
     apply: applyMigration010,
+  },
+  {
+    version: 11,
+    name: '011_treadmill_load_kind',
+    apply: applyMigration011,
   },
 ];
 

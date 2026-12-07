@@ -6,7 +6,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
  * - rest_policy_json у версии программы (null = наследовать приложение)
  * Существующие пользовательские значения default_rest / auto_start / sound / vibration
  * не перезаписываются.
- * Фотографии сдвинуты на миграцию 011.
+ * Фотографии сдвинуты на миграцию 012.
  */
 export async function applyMigration010(db: SQLiteDatabase): Promise<void> {
   await db.execAsync(`

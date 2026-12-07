@@ -47,6 +47,9 @@ function expectedLoadKind(category: ExerciseCategory): LoadKind | null {
   if (category === 'bike') {
     return 'bike';
   }
+  if (category === 'treadmill') {
+    return 'treadmill';
+  }
   if (category === 'other_cardio') {
     return null;
   }
