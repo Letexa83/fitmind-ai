@@ -59,6 +59,7 @@ export async function loadWeekScheduleCounts(
 ): Promise<WeekScheduleCounts> {
   const bounds = currentWeekBounds(input.today, input.weekStartsOn);
   const workouts = await listScheduledWorkouts(db, {
+    queryMode: 'WORKING',
     fromLocalDate: bounds.start,
     toLocalDate: bounds.end,
     programId: input.programId,

@@ -8,7 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActivityMetric } from '@/components/activity-metric';
 import { FloatingScheduleDialog } from '@/components/schedule-dialogs';
 import { SectionCard } from '@/components/section-card';
-import { useScheduleActions, WorkoutActionRow } from '@/components/schedule-action-host';
+import { useScheduleActions } from '@/components/schedule-action-host';
+import { ScheduledWorkoutCard } from '@/components/scheduled-workout-card';
 import { getLatestWeightKg } from '@/database/repositories/measurements-repository';
 import { demoCoach } from '@/features/today/demo-today';
 import { loadTodayDashboard, type TodayDashboard } from '@/features/today/load-today';
@@ -20,13 +21,27 @@ import {
   scheduleFloatingWorkout,
   type FloatingQueuePreview,
 } from '@/features/schedule/schedule-floating';
-import { primaryScheduleMark, scheduleMark } from '@/features/schedule/status-mark';
+import { primaryScheduleMark } from '@/features/schedule/status-mark';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import { useAppStore } from '@/stores/app-store';
+import { useCalendarUiStore } from '@/stores/calendar-ui-store';
 import { formatDisplayDateWithWeekday } from '@/utils/display-date';
 import { toLocalDateString } from '@/utils/datetime';
 import { errorMessage } from '@/utils/error-message';
 import { formatWeightKg } from '@/utils/number-input';
+
+function openCalendar(input?: {
+  selectedDate?: string | null;
+  programId?: string | null;
+  planningCycleId?: string | null;
+}) {
+  useCalendarUiStore.getState().openWithFilter({
+    selectedDate: input?.selectedDate ?? toLocalDateString(),
+    programId: input?.programId ?? null,
+    planningCycleId: input?.planningCycleId ?? null,
+  });
+  router.push('/calendar');
+}
 
 export default function TodayScreen() {
   const db = useSQLiteContext();
@@ -89,8 +104,7 @@ export default function TodayScreen() {
   const realWeightLabel = realWeightKg !== null ? formatWeightKg(realWeightKg) : null;
   const plannedToday =
     dashboard?.todayWorkouts.filter((view) => view.workout.status === 'PLANNED') ?? [];
-  const visibleToday =
-    dashboard?.todayWorkouts.filter((view) => view.workout.status !== 'EXCLUDED_FROM_PLAN') ?? [];
+  const visibleToday = dashboard?.todayWorkouts ?? [];
 
   return (
     <View style={[styles.screen, { backgroundColor: palette.background }]}>
@@ -101,7 +115,10 @@ export default function TodayScreen() {
             <Text variant="headlineSmall" style={{ color: palette.text }}>
               FitMind AI
             </Text>
-            <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+            <Text
+              variant="bodyMedium"
+              style={{ color: palette.textMuted }}
+              onPress={() => openCalendar({ selectedDate: dashboard?.today ?? null })}>
               {dashboard ? formatDisplayDateWithWeekday(dashboard.today) : ''}
             </Text>
             {realWeightLabel ? (
@@ -133,10 +150,11 @@ export default function TodayScreen() {
           </Text>
         ) : null}
 
-        {dashboard && !dashboard.activeProgram ? (
+        {dashboard && !dashboard.activeProgram && visibleToday.length === 0 ? (
           <SectionCard title="Нет активной программы">
             <Text variant="bodyMedium" style={{ color: palette.text }}>
-              Создайте программу, добавьте день и опубликуйте её. Затем сделайте программу активной.
+              Создайте программу, добавьте типы тренировок и опубликуйте её. Затем сделайте программу
+              активной или запланируйте тренировочный цикл.
             </Text>
             <Button mode="contained" onPress={() => router.push('/program')}>
               Перейти в План
@@ -152,23 +170,34 @@ export default function TodayScreen() {
           </SectionCard>
         ) : null}
 
-        {dashboard?.activeProgram && visibleToday.length === 0 ? (
+        {dashboard && visibleToday.length === 0 && (dashboard.activeProgram || dashboard.nearest) ? (
           <SectionCard title="Сегодня отдых">
             <Text variant="bodyMedium" style={{ color: palette.text }}>
               На сегодня тренировка не запланирована.
             </Text>
             {dashboard.nearest ? (
               <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-                {`Ближайшая: ${dashboard.nearest.templateName}, ${formatDisplayDateWithWeekday(dashboard.nearest.workout.localDate)}.`}
+                {`Ближайшая: ${dashboard.nearest.programName} — ${dashboard.nearest.templateName}, ${formatDisplayDateWithWeekday(dashboard.nearest.workout.localDate)}.`}
               </Text>
             ) : (
               <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-                {dashboard.activeProgram.scheduleMode === 'floating'
+                {dashboard.activeProgram?.scheduleMode === 'floating'
                   ? 'Плавающий график: назначьте следующую тренировку вручную.'
                   : 'В ближайшем горизонте плана тренировок нет. Проверьте дни недели в программе.'}
               </Text>
             )}
-            {dashboard.activeProgram.scheduleMode === 'floating' ? (
+            <Button
+              mode="outlined"
+              onPress={() =>
+                openCalendar({
+                  selectedDate: dashboard.nearest?.workout.localDate ?? dashboard.today,
+                  programId: dashboard.nearest?.workout.programId ?? null,
+                  planningCycleId: dashboard.nearest?.workout.planningCycleId ?? null,
+                })
+              }>
+              {dashboard.nearest ? 'Открыть в календаре' : 'Открыть календарь'}
+            </Button>
+            {dashboard.activeProgram?.scheduleMode === 'floating' ? (
               <Button
                 mode="contained"
                 onPress={() => {
@@ -184,30 +213,14 @@ export default function TodayScreen() {
           </SectionCard>
         ) : null}
 
-        {visibleToday.map((view) => {
-          const mark = scheduleMark(view.workout);
-          return (
-            <SectionCard key={view.workout.id} title={view.templateName} accentColor={mark.color}>
-              <Text variant="bodyMedium" style={{ color: mark.color }}>
-                {mark.label}
-              </Text>
-              <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-                {view.programName}
-              </Text>
-              {view.workout.isRescheduled ? (
-                <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-                  {`Исходная дата: ${formatDisplayDateWithWeekday(view.workout.originalLocalDate)}`}
-                </Text>
-              ) : null}
-              {view.items.map((item) => (
-                <Text key={item.id} variant="bodyMedium" style={{ color: palette.textMuted }}>
-                  {`• ${item.name} — ${item.summary}`}
-                </Text>
-              ))}
-              <WorkoutActionRow view={view} actions={actions} />
-            </SectionCard>
-          );
-        })}
+        {visibleToday.map((view) => (
+          <ScheduledWorkoutCard
+            key={view.workout.id}
+            view={view}
+            actions={actions}
+            showOriginalDate
+          />
+        ))}
 
         {plannedToday.length > 0 ? (
           <View style={styles.startBlock}>
@@ -231,8 +244,11 @@ export default function TodayScreen() {
           </SectionCard>
         ) : null}
 
-        {dashboard?.activeProgram ? (
+        {dashboard ? (
           <SectionCard title="Неделя в календаре">
+            <Button compact mode="text" onPress={() => openCalendar({ selectedDate: dashboard.today })}>
+              Открыть календарь
+            </Button>
             <View style={styles.metricsGrid}>
               <ActivityMetric label="План" value={String(dashboard.weekCounts.planned)} />
               <ActivityMetric label="Отменено" value={String(dashboard.weekCounts.cancelled)} />

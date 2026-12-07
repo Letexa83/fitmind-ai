@@ -15,12 +15,14 @@ import { nextRescheduleState } from '@/features/schedule/reschedule-state';
 import { floatingTemplateIndex } from '@/features/schedule/schedule-floating';
 import { computeWeekScheduleCounts } from '@/features/schedule/week-stats';
 import { programVersionReadinessError } from '@/features/programs/program-readiness';
+import { resolveProgramEndDate } from '@/features/programs/program-list-status';
 
 function testId(index: number): string {
   return `00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`;
 }
 
 const programId = testId(1);
+const cycleId = testId(9);
 const logicalTemplateId = testId(2);
 const template: HorizonTemplate = {
   id: testId(3),
@@ -29,13 +31,10 @@ const template: HorizonTemplate = {
   weekdays: [2],
 };
 
-describe('расписание этапа 3', () => {
-  test('ключ слота строится из программы, дня и исходной даты', () => {
-    expect(fixedScheduleOccurrenceKey(programId, logicalTemplateId, '2026-12-08')).toBe(
-      `fixed:${programId}:${logicalTemplateId}:2026-12-08`,
-    );
-    expect(fixedScheduleOccurrenceKey(programId, logicalTemplateId, '2026-12-08')).not.toBe(
-      fixedScheduleOccurrenceKey(programId, logicalTemplateId, '2026-12-15'),
+describe('расписание этапа 3.2', () => {
+  test('ключ слота строится из программы, цикла, дня и исходной даты', () => {
+    expect(fixedScheduleOccurrenceKey(programId, cycleId, logicalTemplateId, '2026-12-08')).toBe(
+      `fixed:${programId}:${cycleId}:${logicalTemplateId}:2026-12-08`,
     );
   });
 
@@ -47,12 +46,25 @@ describe('расписание этапа 3', () => {
     expect(resolvePlanningHorizonDays({ durationDays: null, cycleLengthWeeks: 2 })).toBe(14);
   });
 
+  test('окончание программы = старт + duration − 1', () => {
+    expect(
+      resolveProgramEndDate({
+        isActive: false,
+        isArchived: false,
+        startDate: '2026-12-15',
+        durationDays: 30,
+        cycleLengthWeeks: null,
+      }),
+    ).toBe('2027-01-13');
+  });
+
   test('повторный расчёт горизонта не предлагает уже существующие слоты', () => {
     const input = {
       programId,
+      cycleId,
       today: '2026-12-04',
-      horizonDays: 14,
-      startDate: null,
+      startDate: '2026-12-04',
+      durationDays: 14,
       templates: [template],
       existingOccurrenceKeys: new Set<string>(),
     };
@@ -61,29 +73,43 @@ describe('расписание этапа 3', () => {
 
     const existing = new Set(
       first.map((slot) =>
-        fixedScheduleOccurrenceKey(programId, slot.logicalTemplateId, slot.originalLocalDate),
+        fixedScheduleOccurrenceKey(
+          programId,
+          cycleId,
+          slot.logicalTemplateId,
+          slot.originalLocalDate,
+        ),
       ),
     );
     expect(planFixedHorizonSlots({ ...input, existingOccurrenceKeys: existing })).toEqual([]);
   });
 
-  test('отменённый или пропущенный ключ не создаётся заново и дата до старта пропускается', () => {
-    const cancelledKey = fixedScheduleOccurrenceKey(programId, logicalTemplateId, '2026-12-08');
+  test('отменённый ключ того же цикла не создаётся заново', () => {
+    const cancelledKey = fixedScheduleOccurrenceKey(
+      programId,
+      cycleId,
+      logicalTemplateId,
+      '2026-12-08',
+    );
     const slots = planFixedHorizonSlots({
       programId,
+      cycleId,
       today: '2026-12-04',
-      horizonDays: 14,
       startDate: '2026-12-10',
+      durationDays: 14,
       templates: [template],
       existingOccurrenceKeys: new Set([cancelledKey]),
     });
 
-    expect(slots.map((slot) => slot.originalLocalDate)).toEqual(['2026-12-15']);
-    expect(shouldGenerateFixedHorizon({
-      scheduleMode: 'floating',
-      isActive: true,
-      isArchived: false,
-    })).toBe(false);
+    // Период 10–23 декабря: 15 и 22; ключ 08 декабря (до старта) не мешает.
+    expect(slots.map((slot) => slot.originalLocalDate)).toEqual(['2026-12-15', '2026-12-22']);
+    expect(
+      shouldGenerateFixedHorizon({
+        scheduleMode: 'floating',
+        isActive: true,
+        isArchived: false,
+      }),
+    ).toBe(false);
   });
 
   test('в пропуск попадают только прошлые запланированные тренировки', () => {
@@ -108,9 +134,6 @@ describe('расписание этапа 3', () => {
       originalLocalDate: '2026-12-08',
       isRescheduled: true,
     });
-    expect(
-      fixedScheduleOccurrenceKey(programId, logicalTemplateId, '2026-12-08'),
-    ).toBe(fixedScheduleOccurrenceKey(programId, logicalTemplateId, '2026-12-08'));
   });
 
   test('недельные счётчики не выдумывают выполненный объём', () => {

@@ -15,10 +15,7 @@ import {
 import { listWorkoutTemplates } from '@/database/repositories/workout-templates-repository';
 import type { ProgramScheduleMode } from '@/domain/programs/constants';
 import type { Program, ProgramVersion } from '@/domain/programs/schemas';
-import { deleteFutureExcludedWorkouts } from '@/features/programs/program-admin';
 import { programVersionReadinessError } from '@/features/programs/program-readiness';
-import { ensureFixedHorizon } from '@/features/schedule/ensure-fixed-horizon';
-import { formatDisplayDate } from '@/utils/display-date';
 import { createId } from '@/utils/id';
 import { nowIsoUtc } from '@/utils/datetime';
 
@@ -104,11 +101,9 @@ export async function publishProgramDraft(
     throw new Error('Нет черновика для публикации.');
   }
   await assertReady(db, program, draft.id);
-  const published = await publishProgramVersion(db, draft.id, nowIsoUtc());
-  if (program.isActive) {
-    await ensureFixedHorizon(db);
-  }
-  return published;
+  // Публикация версии ≠ публикация цикла. Календарь заполняется через
+  // «Планирование цикла» / CyclePlanDialog после подтверждения пользователя.
+  return publishProgramVersion(db, draft.id, nowIsoUtc());
 }
 
 export async function copyPublishedProgramAsDraft(
@@ -135,9 +130,8 @@ export type ActivateProgramResult = {
 };
 
 /**
- * Делает программу активной. Для графика «по дням недели» снимает будущие
- * исключения после unpublish и заново заполняет календарь — иначе слоты
- * остаются «Искл.» и блокируют ключи дат.
+ * Делает программу активной. НЕ создаёт тренировочный цикл и НЕ заполняет
+ * календарь — для этого нужно явное «Планирование цикла».
  */
 export async function activateProgram(
   db: SQLiteDatabase,
@@ -152,57 +146,23 @@ export async function activateProgram(
   }
   const published = await getLatestPublishedProgramVersion(db, programId);
   if (!published) {
-    throw new Error('Сначала опубликуйте версию хотя бы с одним тренировочным днём.');
+    throw new Error('Сначала опубликуйте версию хотя бы с одним типом тренировки.');
   }
   await assertReady(db, program, published.id);
   await setActiveProgram(db, programId, nowIsoUtc());
 
-  let clearedExcluded = 0;
-  let created = 0;
-
-  if (program.scheduleMode === 'fixed_weekly') {
-    clearedExcluded = await deleteFutureExcludedWorkouts(db, programId);
-    created = (await ensureFixedHorizon(db)).created;
-  }
-
   return {
-    clearedExcluded,
-    created,
-    message: buildActivateMessage({
-      scheduleMode: program.scheduleMode,
-      startDate: program.startDate,
-      clearedExcluded,
-      created,
-    }),
+    clearedExcluded: 0,
+    created: 0,
+    message: buildActivateMessage({ scheduleMode: program.scheduleMode }),
   };
 }
 
 export function buildActivateMessage(input: {
   scheduleMode: ProgramScheduleMode;
-  startDate: string | null;
-  clearedExcluded: number;
-  created: number;
 }): string {
   if (input.scheduleMode === 'floating') {
-    return 'Программа активна. Для плавающего графика назначьте даты вручную на экране «Сегодня» или в календаре.';
+    return 'Программа активна. Для плавающего графика опубликуйте цикл в «Плане», затем назначайте даты вручную.';
   }
-
-  const parts = ['Программа активна.'];
-  if (input.clearedExcluded > 0) {
-    parts.push(`Снято исключений из плана: ${input.clearedExcluded}.`);
-  }
-  if (input.created > 0) {
-    parts.push(`В календарь добавлено тренировок: ${input.created}.`);
-    return parts.join(' ');
-  }
-  if (input.startDate) {
-    parts.push(
-      `Тренировки появятся с даты старта ${formatDisplayDate(input.startDate)}. Если в календаре всё ещё «Искл.» — откройте «Перепланировать календарь».`,
-    );
-    return parts.join(' ');
-  }
-  parts.push(
-    'Если в календаре пусто или видны «Искл.» — откройте «Перепланировать календарь».',
-  );
-  return parts.join(' ');
+  return 'Программа активна. Чтобы заполнить календарь, откройте «Перепланировать календарь» / «Планирование цикла» и подтвердите параметры.';
 }

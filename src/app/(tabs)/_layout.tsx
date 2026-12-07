@@ -88,11 +88,16 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="exercises"
+        name="calendar"
         options={{
-          title: 'База',
+          title: 'Календарь',
           tabBarIcon: ({ color, size }) => (
-            <TabIcon color={color} fallbackColor={palette.textMuted} name="dumbbell" size={size} />
+            <TabIcon
+              color={color}
+              fallbackColor={palette.textMuted}
+              name="calendar-month-outline"
+              size={size}
+            />
           ),
         }}
       />
@@ -131,6 +136,13 @@ export default function TabsLayout() {
               size={size}
             />
           ),
+        }}
+      />
+      {/* Справочник перенесён в Настройки — маршрут скрыт из нижней навигации. */}
+      <Tabs.Screen
+        name="exercises"
+        options={{
+          href: null,
         }}
       />
     </Tabs>

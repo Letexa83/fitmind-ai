@@ -14,7 +14,6 @@ import {
 import type { ProgramVersion, ProgramVersionTree, WorkoutTemplateWithItems } from '@/domain/programs/schemas';
 import type { ScheduledWorkout } from '@/domain/schedule/schemas';
 import { appendScheduleEvent } from '@/features/schedule/event-draft';
-import { ensureFixedHorizon } from '@/features/schedule/ensure-fixed-horizon';
 import { programVersionReadinessError } from '@/features/programs/program-readiness';
 import { describePlanParams } from '@/features/programs/describe-plan-params';
 import { nowIsoUtc, toLocalDateString } from '@/utils/datetime';
@@ -340,11 +339,9 @@ export async function publishProgramWithCalendarSync(
     }
   });
 
-  if (program.isActive) {
-    await ensureFixedHorizon(db);
-  }
-
-  // previous used only for clarity in callers
+  // Публикация версии не создаёт новый цикл и не вызывает автогенерацию.
+  // Дозаполнение существующих открытых циклов — через обслуживание или
+  // явное «Планирование цикла».
   void previous;
 
   return { published, updatedCount, excludedCount };

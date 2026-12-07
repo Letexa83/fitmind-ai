@@ -15,18 +15,20 @@ function assertLocalDate(value: string): void {
 }
 
 /**
- * Стабильный ключ автогенерации фиксированного графика.
+ * Стабильный ключ автогенерации фиксированного графика внутри тренировочного цикла.
  * Дата в ключе — исходный слот, а не дата после переноса.
  */
 export function fixedScheduleOccurrenceKey(
   programId: string,
+  cycleId: string,
   logicalTemplateId: string,
   originalLocalDate: string,
 ): string {
   assertUuid(programId, 'Идентификатор программы');
+  assertUuid(cycleId, 'Идентификатор тренировочного цикла');
   assertUuid(logicalTemplateId, 'Идентификатор дня программы');
   assertLocalDate(originalLocalDate);
-  return `fixed:${programId}:${logicalTemplateId}:${originalLocalDate}`;
+  return `fixed:${programId}:${cycleId}:${logicalTemplateId}:${originalLocalDate}`;
 }
 
 /** Ключ тренировки, которую пользователь поставил вручную. */

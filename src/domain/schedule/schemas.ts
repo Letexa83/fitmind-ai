@@ -46,6 +46,7 @@ export const scheduleChangeReasonSchema = z.object({
 const scheduledWorkoutObjectSchema = z.object({
   id: z.string().uuid(),
   programId: z.string().uuid(),
+  planningCycleId: z.string().uuid(),
   programVersionId: z.string().uuid(),
   templateId: z.string().uuid(),
   logicalTemplateId: z.string().uuid(),
@@ -66,6 +67,7 @@ export const scheduledWorkoutSchema = scheduledWorkoutObjectSchema.superRefine((
     value.origin === 'generated'
       ? fixedScheduleOccurrenceKey(
           value.programId,
+          value.planningCycleId,
           value.logicalTemplateId,
           value.originalLocalDate,
         )
@@ -74,7 +76,7 @@ export const scheduledWorkoutSchema = scheduledWorkoutObjectSchema.superRefine((
   if (value.scheduleOccurrenceKey !== expectedKey) {
     context.addIssue({
       code: 'custom',
-      message: 'Ключ слота расписания не совпадает с программой, днём и исходной датой.',
+      message: 'Ключ слота расписания не совпадает с программой, циклом, днём и исходной датой.',
       path: ['scheduleOccurrenceKey'],
     });
   }

@@ -43,6 +43,12 @@ function RootNavigator() {
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="settings" options={{ title: 'Настройки' }} />
           <Stack.Screen name="profile-edit" options={{ title: 'Профиль' }} />
+          <Stack.Screen name="directories/exercises" options={{ title: 'База упражнений' }} />
+          <Stack.Screen name="directories/equipment" options={{ title: 'Тренажёры' }} />
+          <Stack.Screen
+            name="directories/reasons"
+            options={{ title: 'Причины отмен и переносов' }}
+          />
           <Stack.Screen name="exercises/new" options={{ title: 'Новое упражнение' }} />
           <Stack.Screen name="exercises/[id]/index" options={{ title: 'Упражнение' }} />
           <Stack.Screen name="exercises/[id]/edit" options={{ title: 'Изменение упражнения' }} />

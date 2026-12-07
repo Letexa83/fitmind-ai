@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Pressable, StyleSheet, View } from 'react-native';
-import { Button, SegmentedButtons, Text } from 'react-native-paper';
+import { Button, IconButton, Menu, SegmentedButtons, Text } from 'react-native-paper';
 import { useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 
 import { FloatingScheduleDialog } from '@/components/schedule-dialogs';
-import { useScheduleActions, WorkoutActionRow } from '@/components/schedule-action-host';
-import { getActiveProgram } from '@/database/repositories/programs-repository';
+import { ScheduledWorkoutCard } from '@/components/scheduled-workout-card';
+import { useScheduleActions } from '@/components/schedule-action-host';
+import { listPlanningCyclesByProgram } from '@/database/repositories/planning-cycles-repository';
+import { getActiveProgram, listPrograms } from '@/database/repositories/programs-repository';
+import type { PlanningCycle } from '@/domain/planning/schemas';
 import type { Program } from '@/domain/programs/schemas';
 import { runScheduleMaintenance } from '@/features/schedule/maintain-schedule';
 import {
@@ -30,23 +33,35 @@ import {
   scheduleFloatingWorkout,
   type FloatingQueuePreview,
 } from '@/features/schedule/schedule-floating';
-import { primaryScheduleMark, scheduleMark } from '@/features/schedule/status-mark';
+import { primaryScheduleMark } from '@/features/schedule/status-mark';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import { useAppStore } from '@/stores/app-store';
+import { formatCyclePeriodShort } from '@/features/planning/cycle-label';
+import { useCalendarUiStore } from '@/stores/calendar-ui-store';
 import { errorMessage } from '@/utils/error-message';
 import { formatDisplayDateWithWeekday } from '@/utils/display-date';
 import { toLocalDateString } from '@/utils/datetime';
 
 type CalendarMode = 'week' | 'month';
 
-export function PlanCalendarPanel() {
+type PlanCalendarPanelProps = {
+  showExcluded?: boolean;
+};
+
+export function PlanCalendarPanel({ showExcluded = false }: PlanCalendarPanelProps) {
   const db = useSQLiteContext();
   const { palette, isDark } = useResolvedTheme();
   const weekStartsOn = useAppStore((state) => state.settings.weekStartsOn);
+  const filter = useCalendarUiStore((state) => state.filter);
+  const setFilter = useCalendarUiStore((state) => state.setFilter);
+  const clearFilter = useCalendarUiStore((state) => state.clearFilter);
+
   const [mode, setMode] = useState<CalendarMode>('week');
   const [anchor, setAnchor] = useState(() => toLocalDateString());
   const [selected, setSelected] = useState(() => toLocalDateString());
-  const [program, setProgram] = useState<Program | null>(null);
+  const [activeProgram, setActiveProgram] = useState<Program | null>(null);
+  const [programs, setPrograms] = useState<Program[]>([]);
+  const [cycles, setCycles] = useState<PlanningCycle[]>([]);
   const [workouts, setWorkouts] = useState<ScheduledWorkoutView[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [queue, setQueue] = useState<FloatingQueuePreview | null>(null);
@@ -54,6 +69,8 @@ export function PlanCalendarPanel() {
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [conflictCount, setConflictCount] = useState(0);
+  const [programMenuOpen, setProgramMenuOpen] = useState(false);
+  const [cycleMenuOpen, setCycleMenuOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     let warning: string | null = null;
@@ -63,13 +80,19 @@ export function PlanCalendarPanel() {
       warning = errorMessage(error);
     }
     try {
-      const active = await getActiveProgram(db);
-      setProgram(active);
+      const currentFilter = useCalendarUiStore.getState().filter;
+      const [active, allPrograms] = await Promise.all([
+        getActiveProgram(db),
+        listPrograms(db, { includeArchived: false }),
+      ]);
+      setActiveProgram(active);
+      setPrograms(allPrograms);
       setQueue(active?.scheduleMode === 'floating' ? await peekFloatingQueue(db) : null);
-      if (!active) {
-        setWorkouts([]);
-        setMessage(warning);
-        return;
+
+      if (currentFilter.programId) {
+        setCycles(await listPlanningCyclesByProgram(db, currentFilter.programId));
+      } else {
+        setCycles([]);
       }
 
       const range =
@@ -84,16 +107,18 @@ export function PlanCalendarPanel() {
       }
       setWorkouts(
         await loadScheduledWorkoutViews(db, {
+          queryMode: showExcluded ? 'ALL' : 'WORKING',
           fromLocalDate: start,
           toLocalDate: end,
-          programId: active.id,
+          programId: currentFilter.programId ?? undefined,
+          planningCycleId: currentFilter.planningCycleId ?? undefined,
         }),
       );
       setMessage(warning);
     } catch (error) {
       setMessage(errorMessage(error));
     }
-  }, [anchor, db, mode, weekStartsOn]);
+  }, [anchor, db, mode, showExcluded, weekStartsOn]);
 
   const actions = useScheduleActions(() => {
     void refresh();
@@ -101,6 +126,12 @@ export function PlanCalendarPanel() {
 
   useFocusEffect(
     useCallback(() => {
+      const pendingDate = useCalendarUiStore.getState().filter.selectedDate;
+      if (pendingDate) {
+        setSelected(pendingDate);
+        setAnchor(pendingDate);
+        useCalendarUiStore.getState().setFilter({ selectedDate: null });
+      }
       void refresh();
     }, [refresh]),
   );
@@ -124,12 +155,27 @@ export function PlanCalendarPanel() {
     month: 'long',
     year: 'numeric',
   });
+  const weekLabel = `${formatDisplayDateWithWeekday(dates[0] ?? anchor).split(',')[0] ?? ''} – ${
+    formatDisplayDateWithWeekday(dates[dates.length - 1] ?? anchor).split(',')[0] ?? ''
+  }`;
+
+  const filterProgram = programs.find((program) => program.id === filter.programId) ?? null;
+  const filterCycle = cycles.find((cycle) => cycle.id === filter.planningCycleId) ?? null;
+  const filterLabel = filter.planningCycleId
+    ? `${filterProgram?.name ?? 'Программа'} · ${
+        filterCycle
+          ? formatCyclePeriodShort(filterCycle)
+          : 'цикл'
+      }`
+    : filter.programId
+      ? (filterProgram?.name ?? 'Программа')
+      : 'Все программы';
 
   async function openFloatingSchedule() {
     setScheduleError(null);
     const preview = await peekFloatingQueue(db);
     setQueue(preview);
-    setConflictCount(await countWorkoutsOnDate(db, selected, program?.id));
+    setConflictCount(await countWorkoutsOnDate(db, selected, activeProgram?.id));
     setScheduleOpen(true);
   }
 
@@ -154,6 +200,81 @@ export function PlanCalendarPanel() {
 
   return (
     <View style={styles.block}>
+      <View style={styles.filterRow}>
+        <Menu
+          visible={programMenuOpen}
+          onDismiss={() => setProgramMenuOpen(false)}
+          anchor={
+            <Button compact mode="outlined" onPress={() => setProgramMenuOpen(true)}>
+              {filterLabel}
+            </Button>
+          }>
+          <Menu.Item
+            onPress={() => {
+              clearFilter();
+              setProgramMenuOpen(false);
+              void refresh();
+            }}
+            title="Все программы"
+          />
+          {programs.map((program) => (
+            <Menu.Item
+              key={program.id}
+              onPress={() => {
+                setFilter({ programId: program.id, planningCycleId: null });
+                setProgramMenuOpen(false);
+                void refresh();
+              }}
+              title={program.name}
+            />
+          ))}
+        </Menu>
+        {filter.programId ? (
+          <Menu
+            visible={cycleMenuOpen}
+            onDismiss={() => setCycleMenuOpen(false)}
+            anchor={
+              <Button compact mode="outlined" onPress={() => setCycleMenuOpen(true)}>
+                {filter.planningCycleId && filterCycle
+                  ? formatCyclePeriodShort(filterCycle)
+                  : 'Циклы'}
+              </Button>
+            }>
+            <Menu.Item
+              onPress={() => {
+                setFilter({ planningCycleId: null });
+                setCycleMenuOpen(false);
+                void refresh();
+              }}
+              title="Все циклы"
+            />
+            {cycles.map((cycle) => (
+              <Menu.Item
+                key={cycle.id}
+                onPress={() => {
+                  setFilter({ planningCycleId: cycle.id });
+                  setCycleMenuOpen(false);
+                  void refresh();
+                }}
+                title={formatCyclePeriodShort(cycle)}
+              />
+            ))}
+          </Menu>
+        ) : null}
+        {filter.programId || filter.planningCycleId ? (
+          <IconButton
+            accessibilityLabel="Сбросить фильтр"
+            icon="filter-off-outline"
+            iconColor={palette.textMuted}
+            size={20}
+            onPress={() => {
+              clearFilter();
+              void refresh();
+            }}
+          />
+        ) : null}
+      </View>
+
       <SegmentedButtons
         value={mode}
         onValueChange={(value) => setMode(value as CalendarMode)}
@@ -163,45 +284,44 @@ export function PlanCalendarPanel() {
         ]}
       />
       <View style={styles.nav}>
-        <Button
-          mode="text"
+        <IconButton
+          accessibilityLabel="Назад"
+          icon="chevron-left"
+          iconColor={palette.text}
           onPress={() =>
             setAnchor((value) => (mode === 'week' ? addLocalDays(value, -7) : addLocalMonths(value, -1)))
-          }>
-          Назад
-        </Button>
-        <Button
-          mode="text"
-          onPress={() => {
+          }
+        />
+        <View style={styles.period}>
+          <Text variant="titleSmall" style={{ color: palette.text, textAlign: 'center' }}>
+            {mode === 'month' ? monthLabel : weekLabel}
+          </Text>
+          <Button compact mode="text" onPress={() => {
             setAnchor(today);
             setSelected(today);
           }}>
-          {mode === 'week' ? 'Эта неделя' : 'Этот месяц'}
-        </Button>
-        <Button
-          mode="text"
+            Сегодня
+          </Button>
+        </View>
+        <IconButton
+          accessibilityLabel="Дальше"
+          icon="chevron-right"
+          iconColor={palette.text}
           onPress={() =>
             setAnchor((value) => (mode === 'week' ? addLocalDays(value, 7) : addLocalMonths(value, 1)))
-          }>
-          Дальше
-        </Button>
+          }
+        />
       </View>
-      {!program ? (
-        <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-          Нет активной программы. Опубликуйте программу с тренировочным днём и сделайте её активной.
-        </Text>
-      ) : (
-        <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-          {mode === 'month' ? `${program.name} · ${monthLabel}` : program.name}
-        </Text>
-      )}
       {mode === 'month' ? (
         <View style={styles.weekdayHeader}>
           {(weekStartsOn === 'monday'
             ? [1, 2, 3, 4, 5, 6, 0]
             : [0, 1, 2, 3, 4, 5, 6]
           ).map((weekday) => (
-            <Text key={weekday} variant="labelSmall" style={[styles.monthCellLabel, { color: palette.textMuted }]}>
+            <Text
+              key={weekday}
+              variant="labelSmall"
+              style={[styles.monthCellLabel, { color: palette.textMuted }]}>
               {weekdayShortLabel(weekday)}
             </Text>
           ))}
@@ -237,7 +357,9 @@ export function PlanCalendarPanel() {
               <Text variant="titleSmall" style={{ color: palette.text }}>
                 {Number(date.slice(8))}
               </Text>
-              <View style={[styles.dot, { backgroundColor: mark ? color : 'transparent', borderColor: color }]} />
+              <View
+                style={[styles.dot, { backgroundColor: mark ? color : 'transparent', borderColor: color }]}
+              />
               {mode === 'week' ? (
                 <Text variant="labelSmall" style={{ color, fontSize: 10 }}>
                   {label}
@@ -255,23 +377,12 @@ export function PlanCalendarPanel() {
           На этот день тренировок нет.
         </Text>
       ) : (
-        selectedWorkouts.map((view) => {
-          const mark = scheduleMark(view.workout);
-          return (
-            <View key={view.workout.id} style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
-              <Text variant="titleSmall" style={{ color: palette.text }}>
-                {view.templateName}
-              </Text>
-              <Text variant="bodySmall" style={{ color: mark.color }}>
-                {mark.label}
-              </Text>
-              <WorkoutActionRow view={view} actions={actions} />
-            </View>
-          );
-        })
+        selectedWorkouts.map((view) => (
+          <ScheduledWorkoutCard key={view.workout.id} view={view} actions={actions} showOriginalDate />
+        ))
       )}
-      {program?.scheduleMode === 'floating' ? (
-        <Button mode="contained" onPress={() => void openFloatingSchedule()}>
+      {activeProgram?.scheduleMode === 'floating' ? (
+        <Button mode="contained" contentStyle={styles.hit} onPress={() => void openFloatingSchedule()}>
           Запланировать тренировку
         </Button>
       ) : null}
@@ -288,7 +399,7 @@ export function PlanCalendarPanel() {
         conflictCount={conflictCount}
         onDismiss={() => setScheduleOpen(false)}
         onPreviewDate={(localDate) => {
-          void countWorkoutsOnDate(db, localDate, program?.id).then(setConflictCount);
+          void countWorkoutsOnDate(db, localDate, activeProgram?.id).then(setConflictCount);
         }}
         onConfirm={(input) => {
           void confirmFloatingSchedule(input);
@@ -303,9 +414,20 @@ const styles = StyleSheet.create({
   block: {
     gap: 12,
   },
+  filterRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
   nav: {
+    alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
+  },
+  period: {
+    alignItems: 'center',
+    flex: 1,
   },
   week: {
     flexDirection: 'row',
@@ -344,10 +466,7 @@ const styles = StyleSheet.create({
     height: 8,
     width: 8,
   },
-  card: {
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 4,
-    padding: 12,
+  hit: {
+    minHeight: 48,
   },
 });

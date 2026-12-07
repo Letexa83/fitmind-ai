@@ -1,5 +1,11 @@
 import { fixedScheduleOccurrenceKey } from '@/domain/schedule/occurrence-key';
-import { addLocalDays, isValidLocalDate, weekdayOfLocalDate } from '@/features/schedule/local-dates';
+import {
+  enumerateFixedWorkoutDates,
+  resolveProgramPeriod,
+  resolveRollingWindow,
+  type FixedTemplateWeekdays,
+} from '@/features/schedule/program-period';
+import { isValidLocalDate } from '@/features/schedule/local-dates';
 
 /** Если длина цикла не задана, горизонт фиксированного графика — 4 недели. */
 export const DEFAULT_PLANNING_HORIZON_DAYS = 28;
@@ -8,6 +14,7 @@ export type HorizonTemplate = {
   id: string;
   logicalTemplateId: string;
   programVersionId: string;
+  name?: string;
   weekdays: readonly number[];
 };
 
@@ -49,54 +56,68 @@ export function shouldGenerateFixedHorizon(program: {
 }
 
 /**
- * Слоты фиксированного графика на горизонт вперёд.
- * Ключ, который уже есть (в том числе отменённый или пропущенный), не предлагается снова.
- * Дата в слоте — исходная, поэтому перенос не открывает старый день для новой генерации.
+ * Слоты фиксированного графика для конечного или скользящего периода.
+ * Для durationDays период = [startDate … startDate+duration−1].
+ * Без durationDays — скользящее окно от max(today, startDate).
+ * Ключ с cycleId; уже существующий ключ не предлагается снова.
  */
 export function planFixedHorizonSlots(input: {
   programId: string;
+  cycleId: string;
   today: string;
-  horizonDays: number;
-  startDate: string | null;
+  startDate: string;
+  durationDays: number | null;
+  rollingHorizonDays?: number;
   templates: readonly HorizonTemplate[];
   existingOccurrenceKeys: ReadonlySet<string>;
 }): PlannedFixedSlot[] {
-  if (!isValidLocalDate(input.today) || !Number.isInteger(input.horizonDays) || input.horizonDays < 1) {
-    return [];
-  }
-  if (input.startDate !== null && !isValidLocalDate(input.startDate)) {
+  if (!isValidLocalDate(input.today) || !isValidLocalDate(input.startDate)) {
     return [];
   }
 
+  const templateByLogical = new Map(
+    input.templates.map((template) => [template.logicalTemplateId, template]),
+  );
+  const weekdaysInput: FixedTemplateWeekdays[] = input.templates.map((template) => ({
+    logicalTemplateId: template.logicalTemplateId,
+    name: template.name,
+    weekdays: template.weekdays,
+  }));
+
+  const period =
+    input.durationDays !== null && input.durationDays !== undefined && input.durationDays >= 1
+      ? resolveProgramPeriod(input.startDate, input.durationDays)
+      : resolveRollingWindow(
+          input.today,
+          input.startDate,
+          input.rollingHorizonDays ?? DEFAULT_PLANNING_HORIZON_DAYS,
+        );
+
+  const enumerated = enumerateFixedWorkoutDates(period, weekdaysInput);
   const seen = new Set(input.existingOccurrenceKeys);
   const slots: PlannedFixedSlot[] = [];
 
-  for (let offset = 0; offset < input.horizonDays; offset += 1) {
-    const originalLocalDate = addLocalDays(input.today, offset);
-    if (input.startDate !== null && originalLocalDate < input.startDate) {
+  for (const item of enumerated) {
+    const template = templateByLogical.get(item.logicalTemplateId);
+    if (!template) {
       continue;
     }
-    const weekday = weekdayOfLocalDate(originalLocalDate);
-    for (const template of input.templates) {
-      if (!template.weekdays.includes(weekday)) {
-        continue;
-      }
-      const key = fixedScheduleOccurrenceKey(
-        input.programId,
-        template.logicalTemplateId,
-        originalLocalDate,
-      );
-      if (seen.has(key)) {
-        continue;
-      }
-      seen.add(key);
-      slots.push({
-        templateId: template.id,
-        logicalTemplateId: template.logicalTemplateId,
-        programVersionId: template.programVersionId,
-        originalLocalDate,
-      });
+    const key = fixedScheduleOccurrenceKey(
+      input.programId,
+      input.cycleId,
+      item.logicalTemplateId,
+      item.originalLocalDate,
+    );
+    if (seen.has(key)) {
+      continue;
     }
+    seen.add(key);
+    slots.push({
+      templateId: template.id,
+      logicalTemplateId: template.logicalTemplateId,
+      programVersionId: template.programVersionId,
+      originalLocalDate: item.originalLocalDate,
+    });
   }
 
   return slots;

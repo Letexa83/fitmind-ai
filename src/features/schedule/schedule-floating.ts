@@ -16,6 +16,7 @@ import {
 import type { WorkoutTemplateWithItems } from '@/domain/programs/schemas';
 import type { ScheduledWorkout } from '@/domain/schedule/schemas';
 import { manualScheduleOccurrenceKey } from '@/domain/schedule/occurrence-key';
+import { ensureOpenPlanningCycle } from '@/features/planning/ensure-open-cycle';
 import { appendScheduleEvent } from '@/features/schedule/event-draft';
 import { isValidLocalDate } from '@/features/schedule/local-dates';
 import { nowIsoUtc } from '@/utils/datetime';
@@ -129,10 +130,12 @@ export async function scheduleFloatingWorkout(
   }
 
   const now = input.now ?? nowIsoUtc();
+  const cycle = await ensureOpenPlanningCycle(db, program, { now });
   const id = createId();
   const workout = {
     id,
     programId: program.id,
+    planningCycleId: cycle.id,
     programVersionId: published.id,
     templateId: template.id,
     logicalTemplateId: template.logicalTemplateId,
@@ -192,11 +195,12 @@ export async function countWorkoutsOnDate(
   programId?: string,
 ): Promise<number> {
   const rows = await listScheduledWorkouts(db, {
+    queryMode: 'ACTIVE_FUTURE',
     fromLocalDate: localDate,
     toLocalDate: localDate,
     programId,
   });
-  return rows.filter((row) => row.status === 'PLANNED' || row.status === 'IN_PROGRESS').length;
+  return rows.length;
 }
 
 /** Явный переход к следующему дню плавающей очереди без создания слота. */

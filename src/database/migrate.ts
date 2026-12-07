@@ -4,6 +4,7 @@ import { applyMigration001 } from './migrations/001_initial';
 import { applyMigration002 } from './migrations/002_exercises_programs_schedule';
 import { applyMigration003 } from './migrations/003_schedule_admin_and_timezone';
 import { applyMigration004 } from './migrations/004_program_duration_days';
+import { applyMigration005 } from './migrations/005_planning_cycles';
 import { seedStage3ReferenceData } from './seeds/stage3-seed';
 
 export type MigrationStep = {
@@ -33,6 +34,11 @@ export const MIGRATIONS: readonly MigrationStep[] = [
     version: 4,
     name: '004_program_duration_days',
     apply: applyMigration004,
+  },
+  {
+    version: 5,
+    name: '005_planning_cycles',
+    apply: applyMigration005,
   },
 ];
 

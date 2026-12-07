@@ -205,13 +205,20 @@ describe('данные этапа 3', () => {
 
   test('ключ слота фиксированного графика не меняется при переносе даты', () => {
     const programId = testId(41);
+    const cycleId = testId(46);
     const logicalTemplateId = testId(42);
     const workoutId = testId(43);
-    const occurrenceKey = fixedScheduleOccurrenceKey(programId, logicalTemplateId, '2026-12-08');
+    const occurrenceKey = fixedScheduleOccurrenceKey(
+      programId,
+      cycleId,
+      logicalTemplateId,
+      '2026-12-08',
+    );
 
     const workout = scheduledWorkoutSchema.parse({
       id: workoutId,
       programId,
+      planningCycleId: cycleId,
       programVersionId: testId(44),
       templateId: testId(45),
       logicalTemplateId,
@@ -222,12 +229,13 @@ describe('данные этапа 3', () => {
       origin: 'generated',
       sequenceIndex: null,
       scheduleOccurrenceKey: occurrenceKey,
+      timezone: 'local',
       createdAt: '2026-12-04T12:00:00.000Z',
       updatedAt: '2026-12-04T12:00:00.000Z',
     });
 
     expect(workout.scheduleOccurrenceKey).toBe(
-      `fixed:${programId}:${logicalTemplateId}:2026-12-08`,
+      `fixed:${programId}:${cycleId}:${logicalTemplateId}:2026-12-08`,
     );
     expect(manualScheduleOccurrenceKey(workoutId)).toBe(`manual:${workoutId}`);
   });

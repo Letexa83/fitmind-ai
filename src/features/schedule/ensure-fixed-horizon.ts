@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { getPlanningCycle } from '@/database/repositories/planning-cycles-repository';
 import { getLatestPublishedProgramVersion } from '@/database/repositories/program-versions-repository';
 import { getActiveProgram } from '@/database/repositories/programs-repository';
 import {
@@ -21,16 +22,16 @@ import { nowIsoUtc, toLocalDateString } from '@/utils/datetime';
 
 export type EnsureFixedHorizonResult = {
   created: number;
+  cycleId: string | null;
 };
 
 /**
- * Для активной фиксированной программы дописывает недостающие PLANNED-слоты
- * на горизонт. Повторный вызов ничего не дублирует: занятый ключ пропускается,
- * в том числе если тренировка была отменена или пропущена.
+ * Дозаполняет недостающие PLANNED-слоты только для уже опубликованного
+ * открытого цикла (CURRENT/PLANNED). Новый цикл НЕ создаёт.
  */
 export async function ensureFixedHorizon(
   db: SQLiteDatabase,
-  options: { today?: string; now?: string } = {},
+  options: { today?: string; now?: string; cycleId?: string } = {},
 ): Promise<EnsureFixedHorizonResult> {
   const today = options.today ?? toLocalDateString();
   const now = options.now ?? nowIsoUtc();
@@ -40,25 +41,46 @@ export async function ensureFixedHorizon(
 
   const program = await getActiveProgram(db);
   if (!program || !shouldGenerateFixedHorizon(program)) {
-    return { created: 0 };
+    return { created: 0, cycleId: null };
   }
 
   const version = await getLatestPublishedProgramVersion(db, program.id);
   if (!version) {
-    return { created: 0 };
+    return { created: 0, cycleId: null };
   }
 
+  if (!options.cycleId) {
+    // Без явного cycleId обслуживаем только уже существующий открытый цикл.
+    // Новый цикл при обслуживании не создаём.
+    return { created: 0, cycleId: null };
+  }
+
+  const cycle = await getPlanningCycle(db, options.cycleId);
+  if (!cycle || cycle.programId !== program.id) {
+    return { created: 0, cycleId: null };
+  }
+  if (cycle.status !== 'CURRENT' && cycle.status !== 'PLANNED') {
+    return { created: 0, cycleId: cycle.id };
+  }
+
+  const durationDays = cycle.durationDays;
   const templates = await listWorkoutTemplates(db, version.id);
-  const existingKeys = new Set(await listScheduledOccurrenceKeys(db, program.id));
+  // Ключи — ВСЕ записи цикла (включая EXCLUDED), иначе генерация восстановит исключённое.
+  const existingKeys = new Set(
+    await listScheduledOccurrenceKeys(db, program.id, cycle.id),
+  );
   const slots = planFixedHorizonSlots({
     programId: program.id,
+    cycleId: cycle.id,
     today,
-    horizonDays: resolvePlanningHorizonDays(program),
-    startDate: program.startDate,
+    startDate: cycle.startDate,
+    durationDays,
+    rollingHorizonDays: resolvePlanningHorizonDays(program),
     templates: templates.map((template) => ({
       id: template.id,
       logicalTemplateId: template.logicalTemplateId,
       programVersionId: template.programVersionId,
+      name: template.name,
       weekdays: template.weekdays,
     })),
     existingOccurrenceKeys: existingKeys,
@@ -68,12 +90,14 @@ export async function ensureFixedHorizon(
   for (const slot of slots) {
     const occurrenceKey = fixedScheduleOccurrenceKey(
       program.id,
+      cycle.id,
       slot.logicalTemplateId,
       slot.originalLocalDate,
     );
     const workout = scheduledWorkoutSchema.parse({
       id: createId(),
       programId: program.id,
+      planningCycleId: cycle.id,
       programVersionId: slot.programVersionId,
       templateId: slot.templateId,
       logicalTemplateId: slot.logicalTemplateId,
@@ -111,7 +135,7 @@ export async function ensureFixedHorizon(
     created += 1;
   }
 
-  return { created };
+  return { created, cycleId: cycle.id };
 }
 
 function isDuplicateSlotError(error: unknown): boolean {

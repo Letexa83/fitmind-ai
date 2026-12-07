@@ -27,6 +27,7 @@ import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import { useAppStore } from '@/stores/app-store';
 import { useOnboardingStore } from '@/stores/onboarding-store';
 import { formatWeightKg } from '@/utils/number-input';
+import { appHref } from '@/utils/route-params';
 
 function labelOf<T extends { id: string; label: string }>(
   options: readonly T[],
@@ -179,7 +180,7 @@ export default function SettingsScreen() {
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag">
       <Text variant="titleMedium" style={{ color: palette.text }}>
-        Профиль
+        Пользователь
       </Text>
       {profile ? (
         <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
@@ -205,7 +206,37 @@ export default function SettingsScreen() {
       <Divider />
 
       <Text variant="titleMedium" style={{ color: palette.text }}>
-        Оформление и тренировка
+        Справочники
+      </Text>
+      <List.Item
+        title="База упражнений"
+        description="Поиск, избранное, архив и карточки"
+        titleStyle={{ color: palette.text }}
+        descriptionStyle={{ color: palette.textMuted }}
+        onPress={() => router.push(appHref('/directories/exercises'))}
+        right={(props) => <List.Icon {...props} icon="chevron-right" color={palette.textMuted} />}
+      />
+      <List.Item
+        title="Тренажёры и оборудование"
+        description="Карточки тренажёров зала"
+        titleStyle={{ color: palette.text }}
+        descriptionStyle={{ color: palette.textMuted }}
+        onPress={() => router.push(appHref('/directories/equipment'))}
+        right={(props) => <List.Icon {...props} icon="chevron-right" color={palette.textMuted} />}
+      />
+      <List.Item
+        title="Причины отмен и переносов"
+        description="Системные и пользовательские причины"
+        titleStyle={{ color: palette.text }}
+        descriptionStyle={{ color: palette.textMuted }}
+        onPress={() => router.push(appHref('/directories/reasons'))}
+        right={(props) => <List.Icon {...props} icon="chevron-right" color={palette.textMuted} />}
+      />
+
+      <Divider />
+
+      <Text variant="titleMedium" style={{ color: palette.text }}>
+        Интерфейс и приложение
       </Text>
 
       <Text variant="labelLarge" style={{ color: palette.textMuted }}>
@@ -299,23 +330,33 @@ export default function SettingsScreen() {
 
       <Divider />
 
+      <Text variant="titleMedium" style={{ color: palette.text }}>
+        Настройки ИИ
+      </Text>
       <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
-        <Text variant="titleMedium" style={{ color: palette.text }}>
-          ИИ-тренер
-        </Text>
         <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-          Настройки DeepSeek API появятся на следующем этапе. Ключ не хранится в SQLite.
+          DeepSeek API появится на этапе ИИ-тренера. Ключ не будет храниться в SQLite.
         </Text>
       </View>
 
       <Divider />
 
+      <Text variant="titleMedium" style={{ color: palette.text }}>
+        Данные и резервное копирование
+      </Text>
+      <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+        <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+          Экспорт и восстановление ZIP появятся на этапе 7. Сейчас данные хранятся только локально
+          в SQLite на этом устройстве.
+        </Text>
+      </View>
       <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.error }]}>
         <Text variant="titleMedium" style={{ color: palette.text }}>
           Сброс профиля
         </Text>
         <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
           Удалит профиль и записи веса на этом телефоне. Мастер настройки откроется снова.
+          Упражнения, программы и календарь не затрагиваются.
         </Text>
         <Button
           mode="contained"
@@ -328,6 +369,15 @@ export default function SettingsScreen() {
           Удалить профиль
         </Button>
       </View>
+
+      <Divider />
+
+      <Text variant="titleMedium" style={{ color: palette.text }}>
+        О приложении
+      </Text>
+      <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
+        FitMind AI · версия 0.3.2 (итерация 3.3). Offline-first дневник тренировок.
+      </Text>
 
       {feedback ? (
         <Text

@@ -3,7 +3,6 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { getActiveProgram } from '@/database/repositories/programs-repository';
 import type { Program } from '@/domain/programs/schemas';
 import type { WeekStartsOn } from '@/domain/settings/schemas';
-import { resolvePlanningHorizonDays } from '@/features/schedule/horizon-plan';
 import { addLocalDays, listWeekLocalDates } from '@/features/schedule/local-dates';
 import {
   loadScheduledWorkoutViews,
@@ -25,6 +24,17 @@ export type TodayDashboard = {
   weekWorkouts: ScheduledWorkoutView[];
 };
 
+function sortTodayViews(views: ScheduledWorkoutView[]): ScheduledWorkoutView[] {
+  return [...views].sort((left, right) => {
+    // Времени слота пока нет — стабильный порядок по имени программы и id.
+    const byProgram = left.programName.localeCompare(right.programName, 'ru');
+    if (byProgram !== 0) {
+      return byProgram;
+    }
+    return left.workout.id.localeCompare(right.workout.id);
+  });
+}
+
 export async function loadTodayDashboard(
   db: SQLiteDatabase,
   input: { today: string; weekStartsOn: WeekStartsOn },
@@ -36,14 +46,16 @@ export async function loadTodayDashboard(
   if (!weekStart || !weekEnd) {
     throw new Error('Не удалось построить текущую неделю.');
   }
-  const weekWorkouts = activeProgram
-    ? await loadScheduledWorkoutViews(db, {
-        fromLocalDate: weekStart,
-        toLocalDate: weekEnd,
-        programId: activeProgram.id,
-      })
-    : [];
-  const todayWorkouts = weekWorkouts.filter((view) => view.workout.localDate === input.today);
+
+  // Рабочий календарь всех программ в видимой неделе.
+  const weekWorkouts = await loadScheduledWorkoutViews(db, {
+    queryMode: 'WORKING',
+    fromLocalDate: weekStart,
+    toLocalDate: weekEnd,
+  });
+  const todayWorkouts = sortTodayViews(
+    weekWorkouts.filter((view) => view.workout.localDate === input.today),
+  );
   const missedCount = weekWorkouts.filter((view) => view.workout.status === 'MISSED').length;
   const nearestInWeek =
     weekWorkouts.find(
@@ -51,12 +63,11 @@ export async function loadTodayDashboard(
     ) ?? null;
 
   let nearest = nearestInWeek;
-  if (!nearest && activeProgram) {
-    const horizonDays = resolvePlanningHorizonDays(activeProgram);
+  if (!nearest) {
     const upcoming = await loadScheduledWorkoutViews(db, {
+      queryMode: 'ACTIVE_FUTURE',
       fromLocalDate: addLocalDays(input.today, 1),
-      toLocalDate: addLocalDays(input.today, horizonDays),
-      programId: activeProgram.id,
+      toLocalDate: '9999-12-31',
     });
     nearest = upcoming.find((view) => view.workout.status === 'PLANNED') ?? null;
   }

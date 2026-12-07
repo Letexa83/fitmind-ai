@@ -125,9 +125,8 @@ export async function deleteFutureExcludedWorkouts(
 }
 
 /**
- * Для уже активной программы: убрать будущие «Искл.» и заново заполнить горизонт.
- * Нужно, если снятие с публикации оставило исключения, а затем программу снова включили
- * старой версией приложения без очистки ключей.
+ * Дозаполняет уже опубликованные открытые циклы активной программы.
+ * Не создаёт новый цикл и не снимает EXCLUDED_FROM_PLAN (иначе генерация вернёт слоты).
  */
 export async function restoreActiveProgramCalendar(
   db: SQLiteDatabase,
@@ -138,33 +137,48 @@ export async function restoreActiveProgramCalendar(
     throw new Error('Программа не найдена.');
   }
   if (!program.isActive) {
-    throw new Error('Сначала сделайте программу активной — или откройте «Перепланировать календарь».');
+    throw new Error('Сначала сделайте программу активной — или откройте «Планирование цикла».');
   }
   if (program.scheduleMode !== 'fixed_weekly') {
     return {
       clearedExcluded: 0,
       created: 0,
       message:
-        'Для плавающего графика даты назначаются вручную. «Искл.» после снятия с публикации уберите через перепланирование или новые назначения.',
+        'Для плавающего графика даты назначаются вручную. Административные исключения не показываются в рабочем календаре.',
     };
   }
 
-  const clearedExcluded = await deleteFutureExcludedWorkouts(db, programId);
-  const created = (await ensureFixedHorizon(db)).created;
-  const parts = ['Календарь восстановлен.'];
-  if (clearedExcluded > 0) {
-    parts.push(`Снято исключений: ${clearedExcluded}.`);
+  const { listPlanningCyclesByProgram } = await import(
+    '@/database/repositories/planning-cycles-repository'
+  );
+  const cycles = await listPlanningCyclesByProgram(db, programId);
+  let created = 0;
+  let openCycles = 0;
+  for (const cycle of cycles) {
+    if (cycle.status !== 'CURRENT' && cycle.status !== 'PLANNED') {
+      continue;
+    }
+    openCycles += 1;
+    created += (await ensureFixedHorizon(db, { cycleId: cycle.id })).created;
   }
-  if (created > 0) {
-    parts.push(`Добавлено тренировок: ${created}.`);
-  } else if (clearedExcluded === 0) {
-    parts.push('Новых слотов не потребовалось.');
-  } else {
-    parts.push(
-      'Новых тренировок пока нет — проверьте дату старта и дни недели или откройте «Перепланировать календарь».',
-    );
+
+  if (openCycles === 0) {
+    return {
+      clearedExcluded: 0,
+      created: 0,
+      message:
+        'Открытых тренировочных циклов нет. Опубликуйте цикл через «Планирование цикла» — активация сама по себе календарь не создаёт.',
+    };
   }
-  return { clearedExcluded, created, message: parts.join(' ') };
+
+  return {
+    clearedExcluded: 0,
+    created,
+    message:
+      created > 0
+        ? `Дозаполнено тренировок в открытых циклах: ${created}.`
+        : 'Открытые циклы уже заполнены. Исключённые из плана слоты в рабочем календаре не показываются.',
+  };
 }
 
 export async function unpublishProgram(
@@ -192,6 +206,22 @@ export async function unpublishProgram(
         'Снятие программы с публикации',
       );
     }
+    const { listPlanningCyclesByProgram, updatePlanningCycle } = await import(
+      '@/database/repositories/planning-cycles-repository'
+    );
+    const now = nowIsoUtc();
+    for (const cycle of await listPlanningCyclesByProgram(db, programId)) {
+      if (cycle.status === 'CURRENT' || cycle.status === 'PLANNED') {
+        await updatePlanningCycle(db, {
+          ...cycle,
+          status: 'ADMIN_CANCELLED',
+          updatedAt: now,
+          comment: cycle.comment
+            ? `${cycle.comment}\nПрограмма снята с публикации.`
+            : 'Программа снята с публикации.',
+        });
+      }
+    }
   });
   return { excludedCount };
 }
@@ -205,6 +235,9 @@ export async function archiveProgram(
   let excludedCount = 0;
   await db.withTransactionAsync(async () => {
     await setProgramArchived(db, programId, true, now);
+    // Как при снятии с публикации: активные циклы закрываем, иначе после
+    // восстановления остаётся «пустой» CURRENT-цикл с EXCLUDED-слотами.
+    await deactivateProgram(db, programId);
     if (options.excludeFuture) {
       excludedCount = await excludeFuturePlannedWorkouts(
         db,
@@ -213,15 +246,65 @@ export async function archiveProgram(
         'Архивирование программы',
       );
     }
+    const { listPlanningCyclesByProgram, updatePlanningCycle } = await import(
+      '@/database/repositories/planning-cycles-repository'
+    );
+    for (const cycle of await listPlanningCyclesByProgram(db, programId)) {
+      if (cycle.status === 'CURRENT' || cycle.status === 'PLANNED') {
+        await updatePlanningCycle(db, {
+          ...cycle,
+          status: 'ADMIN_CANCELLED',
+          updatedAt: now,
+          comment: cycle.comment
+            ? `${cycle.comment}\nПрограмма архивирована.`
+            : 'Программа архивирована.',
+        });
+      }
+    }
   });
   return { excludedCount };
 }
 
+/**
+ * Снимает архивный флаг. Не восстанавливает календарь и не открывает циклы
+ * заново — для этого нужно явное «Запланировать цикл» / активация + публикация.
+ * Пустые CURRENT/PLANNED циклы без действующих слотов (после старого архива)
+ * переводятся в ADMIN_CANCELLED, чтобы не показывать «пустой» период.
+ */
 export async function restoreProgramFromArchive(
   db: SQLiteDatabase,
   programId: string,
 ): Promise<void> {
-  await setProgramArchived(db, programId, false, nowIsoUtc());
+  const now = nowIsoUtc();
+  await db.withTransactionAsync(async () => {
+    await setProgramArchived(db, programId, false, now);
+    const { listPlanningCyclesByProgram, updatePlanningCycle } = await import(
+      '@/database/repositories/planning-cycles-repository'
+    );
+    const { listScheduledWorkoutsByCycle } = await import(
+      '@/database/repositories/scheduled-workouts-repository'
+    );
+    for (const cycle of await listPlanningCyclesByProgram(db, programId)) {
+      if (cycle.status !== 'CURRENT' && cycle.status !== 'PLANNED') {
+        continue;
+      }
+      const workouts = await listScheduledWorkoutsByCycle(db, cycle.id);
+      const hasActive = workouts.some(
+        (workout) => workout.status === 'PLANNED' || workout.status === 'IN_PROGRESS',
+      );
+      if (hasActive) {
+        continue;
+      }
+      await updatePlanningCycle(db, {
+        ...cycle,
+        status: 'ADMIN_CANCELLED',
+        updatedAt: now,
+        comment: cycle.comment
+          ? `${cycle.comment}\nЗакрыт при восстановлении из архива: нет действующих тренировок.`
+          : 'Закрыт при восстановлении из архива: нет действующих тренировок.',
+      });
+    }
+  });
 }
 
 export type ProgramHistoryAssessment = {
@@ -500,12 +583,11 @@ export async function rescheduleProgramCalendar(
     }
   });
 
+  // Перепланирование параметров без явного CyclePlanDialog больше не создаёт
+  // и не дозаполняет календарь само — используйте «Планирование цикла».
   const active = await getProgram(db, input.programId);
-  let createdCount = 0;
-  if (active?.isActive && active.scheduleMode === 'fixed_weekly') {
-    const horizon = await ensureFixedHorizon(db);
-    createdCount = horizon.created;
-  }
+  const createdCount = 0;
+  void active;
 
   return {
     removedCount,

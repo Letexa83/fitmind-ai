@@ -1,10 +1,15 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { getPlanningCycle } from '@/database/repositories/planning-cycles-repository';
 import { getProgram } from '@/database/repositories/programs-repository';
 import { getProgramVersion } from '@/database/repositories/program-versions-repository';
 import { parseStoredRow, toDbFlag } from '@/database/repositories/row-parse';
 import { rethrowConstraint } from '@/database/repositories/sqlite-errors';
 import { getWorkoutTemplate } from '@/database/repositories/workout-templates-repository';
+import {
+  statusesForQueryMode,
+  type ScheduleQueryMode,
+} from '@/domain/schedule/query-modes';
 import {
   scheduledWorkoutSchema,
   type ScheduledWorkout,
@@ -13,6 +18,7 @@ import {
 type ScheduledWorkoutRow = {
   id: string;
   program_id: string;
+  planning_cycle_id: string;
   program_version_id: string;
   template_id: string;
   logical_template_id: string;
@@ -29,10 +35,12 @@ type ScheduledWorkoutRow = {
 };
 
 export type ScheduledWorkoutListOptions = {
+  /** Обязательный режим: WORKING | ACTIVE_FUTURE | ADMIN_HISTORY | ALL. */
+  queryMode: ScheduleQueryMode;
   programId?: string;
+  planningCycleId?: string;
   fromLocalDate: string;
   toLocalDate: string;
-  statuses?: readonly string[];
 };
 
 function mapScheduledWorkout(row: ScheduledWorkoutRow): ScheduledWorkout {
@@ -41,6 +49,7 @@ function mapScheduledWorkout(row: ScheduledWorkoutRow): ScheduledWorkout {
     {
       id: row.id,
       programId: row.program_id,
+      planningCycleId: row.planning_cycle_id,
       programVersionId: row.program_version_id,
       templateId: row.template_id,
       logicalTemplateId: row.logical_template_id,
@@ -63,6 +72,11 @@ async function assertScheduledLinks(db: SQLiteDatabase, workout: ScheduledWorkou
   const program = await getProgram(db, workout.programId);
   if (!program) {
     throw new Error('Программа для расписания не найдена.');
+  }
+
+  const cycle = await getPlanningCycle(db, workout.planningCycleId);
+  if (!cycle || cycle.programId !== workout.programId) {
+    throw new Error('Тренировочный цикл не относится к выбранной программе.');
   }
 
   const version = await getProgramVersion(db, workout.programVersionId);
@@ -110,7 +124,17 @@ export async function getScheduledWorkoutByOccurrenceKey(
 export async function listScheduledOccurrenceKeys(
   db: SQLiteDatabase,
   programId: string,
+  planningCycleId?: string,
 ): Promise<string[]> {
+  if (planningCycleId) {
+    const rows = await db.getAllAsync<{ schedule_occurrence_key: string }>(
+      `SELECT schedule_occurrence_key FROM scheduled_workouts
+       WHERE program_id = ? AND planning_cycle_id = ?`,
+      programId,
+      planningCycleId,
+    );
+    return rows.map((row) => row.schedule_occurrence_key);
+  }
   const rows = await db.getAllAsync<{ schedule_occurrence_key: string }>(
     'SELECT schedule_occurrence_key FROM scheduled_workouts WHERE program_id = ?',
     programId,
@@ -127,6 +151,19 @@ export async function listScheduledWorkoutsByProgram(
      WHERE program_id = ?
      ORDER BY local_date ASC, created_at ASC`,
     programId,
+  );
+  return rows.map(mapScheduledWorkout);
+}
+
+export async function listScheduledWorkoutsByCycle(
+  db: SQLiteDatabase,
+  planningCycleId: string,
+): Promise<ScheduledWorkout[]> {
+  const rows = await db.getAllAsync<ScheduledWorkoutRow>(
+    `SELECT * FROM scheduled_workouts
+     WHERE planning_cycle_id = ?
+     ORDER BY local_date ASC, created_at ASC`,
+    planningCycleId,
   );
   return rows.map(mapScheduledWorkout);
 }
@@ -183,21 +220,39 @@ export async function listScheduledWorkouts(
     programClause = 'AND program_id = ?';
     params.push(options.programId);
   }
+  let cycleClause = '';
+  if (options.planningCycleId) {
+    cycleClause = 'AND planning_cycle_id = ?';
+    params.push(options.planningCycleId);
+  }
+  const modeStatuses = statusesForQueryMode(options.queryMode);
   let statusClause = '';
-  if (options.statuses && options.statuses.length > 0) {
-    statusClause = `AND status IN (${options.statuses.map(() => '?').join(', ')})`;
-    params.push(...options.statuses);
+  if (modeStatuses !== null) {
+    statusClause = `AND status IN (${modeStatuses.map(() => '?').join(', ')})`;
+    params.push(...modeStatuses);
   }
 
   const rows = await db.getAllAsync<ScheduledWorkoutRow>(
     `SELECT * FROM scheduled_workouts
      WHERE local_date >= ? AND local_date <= ?
      ${programClause}
+     ${cycleClause}
      ${statusClause}
      ORDER BY local_date ASC, created_at ASC`,
     ...params,
   );
   return rows.map(mapScheduledWorkout);
+}
+
+export async function listActiveFutureWorkouts(
+  db: SQLiteDatabase,
+  fromLocalDate: string,
+): Promise<ScheduledWorkout[]> {
+  return listScheduledWorkouts(db, {
+    queryMode: 'ACTIVE_FUTURE',
+    fromLocalDate,
+    toLocalDate: '9999-12-31',
+  });
 }
 
 export async function insertScheduledWorkout(
@@ -210,12 +265,13 @@ export async function insertScheduledWorkout(
   try {
     await db.runAsync(
       `INSERT INTO scheduled_workouts (
-        id, program_id, program_version_id, template_id, logical_template_id,
+        id, program_id, planning_cycle_id, program_version_id, template_id, logical_template_id,
         local_date, original_local_date, status, is_rescheduled, origin, sequence_index,
         schedule_occurrence_key, timezone, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       parsed.id,
       parsed.programId,
+      parsed.planningCycleId,
       parsed.programVersionId,
       parsed.templateId,
       parsed.logicalTemplateId,
@@ -251,6 +307,9 @@ export async function updateScheduledWorkout(
   }
   if (current.programId !== parsed.programId) {
     throw new Error('Программу у запланированной тренировки менять нельзя.');
+  }
+  if (current.planningCycleId !== parsed.planningCycleId) {
+    throw new Error('Тренировочный цикл у слота менять нельзя.');
   }
   if (current.origin !== parsed.origin) {
     throw new Error('Источник слота расписания менять нельзя.');
@@ -289,7 +348,10 @@ export async function deleteScheduledWorkout(
   db: SQLiteDatabase,
   id: string,
 ): Promise<void> {
-  await db.runAsync('DELETE FROM workout_schedule_event_reasons WHERE event_id IN (SELECT id FROM workout_schedule_events WHERE scheduled_workout_id = ?)', id);
+  await db.runAsync(
+    'DELETE FROM workout_schedule_event_reasons WHERE event_id IN (SELECT id FROM workout_schedule_events WHERE scheduled_workout_id = ?)',
+    id,
+  );
   await db.runAsync('DELETE FROM workout_schedule_events WHERE scheduled_workout_id = ?', id);
   await db.runAsync('DELETE FROM scheduled_workouts WHERE id = ?', id);
 }

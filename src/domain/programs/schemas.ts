@@ -21,7 +21,7 @@ export const programSchema = z.object({
   goal: optionalText(200),
   startDate: localDateSchema.nullable(),
   cycleLengthWeeks: z.number().int().min(1).max(104).nullable(),
-  /** Сколько дней заполнять календарь от даты старта (или от сегодня). */
+  /** Продолжительность тренировочного цикла в календарных днях (включая отдых). */
   durationDays: z.number().int().min(1).max(730).nullable(),
   scheduleMode: z.enum(PROGRAM_SCHEDULE_MODES),
   targetWorkoutsPerWeek: z.number().int().min(1).max(14),
