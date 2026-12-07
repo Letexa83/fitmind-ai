@@ -5,13 +5,12 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 
+import { ExerciseIcon } from '@/components/exercise-icon';
 import { listExercises } from '@/database/repositories/exercises-repository';
 import {
   EXERCISE_CATEGORY_LABEL,
   LOAD_KIND_LABEL,
   isCardioLoadKind,
-  type ExerciseCategory,
-  type LoadKind,
 } from '@/domain/exercises/constants';
 import type { Exercise } from '@/domain/exercises/schemas';
 import { addExerciseToSession } from '@/features/workout/add-exercise-to-session';
@@ -20,34 +19,6 @@ import { errorMessage } from '@/utils/error-message';
 import { appHref, oneParam } from '@/utils/route-params';
 
 type FilterKind = 'all' | 'strength' | 'cardio';
-
-function exerciseIcon(
-  loadKind: LoadKind,
-  category: ExerciseCategory,
-): keyof typeof MaterialCommunityIcons.glyphMap {
-  if (loadKind === 'swimming') {
-    return 'waves';
-  }
-  if (loadKind === 'bike') {
-    return 'bike';
-  }
-  if (loadKind === 'treadmill') {
-    return 'shoe-print';
-  }
-  if (category === 'machines') {
-    return 'weight-lifter';
-  }
-  if (category === 'barbell') {
-    return 'weight';
-  }
-  if (category === 'bodyweight') {
-    return 'human';
-  }
-  if (category === 'cables') {
-    return 'transit-connection-variant';
-  }
-  return 'dumbbell';
-}
 
 /** Выбор упражнения из справочника для активной сессии. */
 export default function AddExerciseToWorkoutScreen() {
@@ -173,11 +144,7 @@ export default function AddExerciseToWorkoutScreen() {
                 { backgroundColor: palette.card, borderColor: palette.border },
               ]}>
               <View style={styles.rowMain}>
-                <MaterialCommunityIcons
-                  name={exerciseIcon(exercise.loadKind, exercise.category)}
-                  size={22}
-                  color={iconColor}
-                />
+                <ExerciseIcon iconKey={exercise.iconKey} size={22} color={iconColor} />
                 <View style={styles.rowText}>
                   <Text variant="titleSmall" style={{ color: palette.text }}>
                     {exercise.name}

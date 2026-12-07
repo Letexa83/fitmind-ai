@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Switch, Text } from 'react-native-paper';
 
@@ -9,9 +10,15 @@ type EquipmentFormProps = {
   draft: EquipmentDraft;
   onChange: (draft: EquipmentDraft) => void;
   showArchive?: boolean;
+  header?: ReactNode;
 };
 
-export function EquipmentForm({ draft, onChange, showArchive = false }: EquipmentFormProps) {
+export function EquipmentForm({
+  draft,
+  onChange,
+  showArchive = false,
+  header,
+}: EquipmentFormProps) {
   const { palette } = useResolvedTheme();
 
   return (
@@ -19,6 +26,7 @@ export function EquipmentForm({ draft, onChange, showArchive = false }: Equipmen
       style={styles.flex}
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled">
+      {header}
       <FormField
         label="Название"
         value={draft.name}

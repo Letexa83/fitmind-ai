@@ -6,8 +6,11 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { EquipmentForm } from '@/components/equipment-form';
+import { PhotoGalleryEditor } from '@/components/photo-gallery-editor';
+import { listEquipmentPhotos } from '@/database/repositories/equipment-photos-repository';
 import { getEquipment } from '@/database/repositories/equipment-repository';
 import type { Equipment } from '@/domain/equipment/schemas';
+import type { EquipmentPhoto } from '@/domain/media/schemas';
 import {
   equipmentToDraft,
   saveEquipmentDraft,
@@ -25,6 +28,7 @@ export default function EquipmentDetailScreen() {
   const equipmentId = oneParam(params.id);
   const [existing, setExisting] = useState<Equipment | null>(null);
   const [draft, setDraft] = useState<EquipmentDraft | null>(null);
+  const [photos, setPhotos] = useState<EquipmentPhoto[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
@@ -37,6 +41,7 @@ export default function EquipmentDetailScreen() {
     const equipment = await getEquipment(db, equipmentId);
     setExisting(equipment);
     setDraft(equipment ? equipmentToDraft(equipment) : null);
+    setPhotos(equipment ? await listEquipmentPhotos(db, equipment.id) : []);
     setMissing(equipment === null);
   }, [db, equipmentId]);
 
@@ -75,8 +80,18 @@ export default function EquipmentDetailScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: palette.background }]}>
       <Stack.Screen options={{ title: existing?.name ?? 'Тренажёр' }} />
-      {draft ? (
-        <EquipmentForm draft={draft} onChange={setDraft} showArchive />
+      {draft && existing ? (
+        <EquipmentForm
+          draft={draft}
+          onChange={setDraft}
+          showArchive
+          header={
+            <PhotoGalleryEditor
+              owner={{ kind: 'equipment', ownerId: existing.id, photos }}
+              onChanged={load}
+            />
+          }
+        />
       ) : (
         <Text variant="bodyLarge" style={{ color: message ? palette.error : palette.textMuted, padding: 16 }}>
           {message ?? (missing ? 'Тренажёр не найден.' : 'Загрузка…')}

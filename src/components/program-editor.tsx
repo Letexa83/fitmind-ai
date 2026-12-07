@@ -5,10 +5,12 @@ import { Stack, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 
 import { DateInput } from '@/components/date-input';
+import { ExerciseIcon } from '@/components/exercise-icon';
 import { FormField } from '@/components/form-field';
 import { ProgramRestPolicySection } from '@/components/program-rest-policy-section';
 import { PublishSyncDialog } from '@/components/publish-sync-dialog';
 import { TemplateItemDialog } from '@/components/template-item-dialog';
+import { getExercise } from '@/database/repositories/exercises-repository';
 import { getProgram } from '@/database/repositories/programs-repository';
 import {
   getDraftProgramVersion,
@@ -73,6 +75,7 @@ export function ProgramEditor({ programId }: ProgramEditorProps) {
   const [startDraft, setStartDraft] = useState<string | null>(null);
   const [durationDraft, setDurationDraft] = useState('');
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [iconByExerciseId, setIconByExerciseId] = useState<Record<string, string | null>>({});
 
   const load = useCallback(async () => {
     setAppSettings(await getAppSettings(db));
@@ -81,6 +84,7 @@ export function ProgramEditor({ programId }: ProgramEditorProps) {
     if (!current) {
       setDraftTree(null);
       setPublishedTree(null);
+      setIconByExerciseId({});
       setLoaded(true);
       return;
     }
@@ -95,8 +99,26 @@ export function ProgramEditor({ programId }: ProgramEditorProps) {
     );
     const draft = await getDraftProgramVersion(db, programId);
     const published = await getLatestPublishedProgramVersion(db, programId);
-    setDraftTree(draft ? await getProgramVersionTree(db, draft.id) : null);
-    setPublishedTree(published ? await getProgramVersionTree(db, published.id) : null);
+    const nextDraft = draft ? await getProgramVersionTree(db, draft.id) : null;
+    const nextPublished = published ? await getProgramVersionTree(db, published.id) : null;
+    setDraftTree(nextDraft);
+    setPublishedTree(nextPublished);
+    const treeForIcons = nextDraft ?? nextPublished;
+    const iconMap: Record<string, string | null> = {};
+    const exerciseIds = [
+      ...new Set(
+        (treeForIcons?.templates ?? []).flatMap((template) =>
+          template.items.map((item) => item.exerciseId),
+        ),
+      ),
+    ];
+    await Promise.all(
+      exerciseIds.map(async (exerciseId) => {
+        const exercise = await getExercise(db, exerciseId);
+        iconMap[exerciseId] = exercise?.iconKey ?? null;
+      }),
+    );
+    setIconByExerciseId(iconMap);
     setLoaded(true);
   }, [db, programId]);
 
@@ -366,6 +388,11 @@ export function ProgramEditor({ programId }: ProgramEditorProps) {
           ) : null}
           {template.items.map((item) => (
             <View key={item.id} style={styles.item}>
+              <ExerciseIcon
+                iconKey={iconByExerciseId[item.exerciseId] ?? null}
+                size={22}
+                color={palette.primary}
+              />
               <View style={styles.itemText}>
                 <Text variant="bodyLarge" style={{ color: palette.text }}>
                   {item.exerciseNameSnapshot}
@@ -535,9 +562,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   item: {
-    gap: 4,
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    gap: 10,
   },
   itemText: {
+    flex: 1,
     gap: 2,
   },
 });

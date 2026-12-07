@@ -1,17 +1,21 @@
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Button, IconButton, Searchbar, Text } from 'react-native-paper';
+import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 
+import { ExerciseIcon } from '@/components/exercise-icon';
+import { getPrimaryExercisePhoto } from '@/database/repositories/exercise-photos-repository';
 import { listExercises, updateExercise } from '@/database/repositories/exercises-repository';
 import { EXERCISE_CATEGORY_LABEL } from '@/domain/exercises/constants';
 import type { Exercise } from '@/domain/exercises/schemas';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
+import { resolvePhotoUri } from '@/services/media/photo-service';
 import { errorMessage } from '@/utils/error-message';
 import { appHref } from '@/utils/route-params';
 
-type ExerciseFilter = 'all' | 'favorites' | 'archived';
+type ExerciseFilter = 'all' | 'favorites' | 'archived' | 'with_photos';
 
 export function ExerciseCatalogPanel() {
   const db = useSQLiteContext();
@@ -19,15 +23,29 @@ export function ExerciseCatalogPanel() {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<ExerciseFilter>('all');
   const [exercises, setExercises] = useState<Exercise[]>([]);
+  const [thumbById, setThumbById] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const rows = await listExercises(db, {
       includeArchived: filter === 'archived',
       favoritesOnly: filter === 'favorites',
+      withPhotosOnly: filter === 'with_photos',
       nameQuery: query,
     });
-    setExercises(filter === 'archived' ? rows.filter((exercise) => exercise.isArchived) : rows);
+    const visible =
+      filter === 'archived' ? rows.filter((exercise) => exercise.isArchived) : rows;
+    setExercises(visible);
+    const thumbs: Record<string, string> = {};
+    await Promise.all(
+      visible.map(async (exercise) => {
+        const primary = await getPrimaryExercisePhoto(db, exercise.id);
+        if (primary) {
+          thumbs[exercise.id] = primary.relativePath;
+        }
+      }),
+    );
+    setThumbById(thumbs);
     setMessage(null);
   }, [db, filter, query]);
 
@@ -75,6 +93,11 @@ export function ExerciseCatalogPanel() {
           onPress={() => setFilter('favorites')}
         />
         <FilterChip
+          label="С фото"
+          selected={filter === 'with_photos'}
+          onPress={() => setFilter('with_photos')}
+        />
+        <FilterChip
           label="Архив"
           selected={filter === 'archived'}
           onPress={() => setFilter('archived')}
@@ -88,30 +111,46 @@ export function ExerciseCatalogPanel() {
           Ничего не найдено.
         </Text>
       ) : null}
-      {exercises.map((exercise) => (
-        <View
-          key={exercise.id}
-          style={[styles.row, { backgroundColor: palette.card, borderColor: palette.border }]}>
-          <Pressable
-            accessibilityRole="button"
-            style={styles.rowText}
-            onPress={() => router.push(appHref(`/exercises/${exercise.id}`))}>
-            <Text variant="titleSmall" style={{ color: palette.text }}>
-              {exercise.name}
-            </Text>
-            <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-              {EXERCISE_CATEGORY_LABEL[exercise.category]}
-              {exercise.isArchived ? ' · в архиве' : ''}
-            </Text>
-          </Pressable>
-          <IconButton
-            accessibilityLabel={exercise.isFavorite ? 'Убрать из избранного' : 'В избранное'}
-            icon={exercise.isFavorite ? 'star' : 'star-outline'}
-            iconColor={exercise.isFavorite ? palette.warning : palette.textMuted}
-            onPress={() => void toggleFavorite(exercise)}
-          />
-        </View>
-      ))}
+      {exercises.map((exercise) => {
+        const thumb = thumbById[exercise.id];
+        return (
+          <View
+            key={exercise.id}
+            style={[styles.row, { backgroundColor: palette.card, borderColor: palette.border }]}>
+            <Pressable
+              accessibilityRole="button"
+              style={styles.rowText}
+              onPress={() => router.push(appHref(`/exercises/${exercise.id}`))}>
+              {thumb ? (
+                <Image
+                  source={{ uri: resolvePhotoUri(thumb) }}
+                  style={styles.thumb}
+                  contentFit="cover"
+                />
+              ) : (
+                <View style={[styles.thumb, styles.iconThumb, { backgroundColor: palette.background }]}>
+                  <ExerciseIcon iconKey={exercise.iconKey} size={22} color={palette.primary} />
+                </View>
+              )}
+              <View style={styles.meta}>
+                <Text variant="titleSmall" style={{ color: palette.text }}>
+                  {exercise.name}
+                </Text>
+                <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+                  {EXERCISE_CATEGORY_LABEL[exercise.category]}
+                  {exercise.isArchived ? ' · в архиве' : ''}
+                </Text>
+              </View>
+            </Pressable>
+            <IconButton
+              accessibilityLabel={exercise.isFavorite ? 'Убрать из избранного' : 'В избранное'}
+              icon={exercise.isFavorite ? 'star' : 'star-outline'}
+              iconColor={exercise.isFavorite ? palette.warning : palette.textMuted}
+              onPress={() => void toggleFavorite(exercise)}
+            />
+          </View>
+        );
+      })}
       {message ? (
         <Text variant="bodyMedium" style={{ color: palette.error }}>
           {message}
@@ -155,11 +194,29 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     flexDirection: 'row',
-    paddingLeft: 12,
+    gap: 4,
+    paddingLeft: 10,
+    paddingVertical: 6,
   },
   rowText: {
+    alignItems: 'center',
+    flex: 1,
+    flexDirection: 'row',
+    gap: 10,
+    minWidth: 0,
+  },
+  thumb: {
+    borderRadius: 8,
+    height: 44,
+    width: 44,
+  },
+  iconThumb: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  meta: {
     flex: 1,
     gap: 2,
-    paddingVertical: 10,
+    minWidth: 0,
   },
 });

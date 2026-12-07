@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Dialog, Portal, SegmentedButtons, Text } from 'react-native-paper';
 import { useSQLiteContext } from 'expo-sqlite';
 
+import { ExerciseIcon } from '@/components/exercise-icon';
 import { FormField } from '@/components/form-field';
 import { OptionChips } from '@/components/option-chips';
 import { listEquipmentForExercise } from '@/database/repositories/equipment-repository';
@@ -161,7 +162,13 @@ export function TemplateItemDialog({
               <>
                 <FormField label="Поиск" value={query} onChangeText={setQuery} autoCapitalize="sentences" />
                 {filtered.map((item) => (
-                  <Button key={item.id} mode="outlined" onPress={() => void pickExercise(item)}>
+                  <Button
+                    key={item.id}
+                    mode="outlined"
+                    icon={() => (
+                      <ExerciseIcon iconKey={item.iconKey} size={18} color={palette.primary} />
+                    )}
+                    onPress={() => void pickExercise(item)}>
                     {item.name}
                   </Button>
                 ))}

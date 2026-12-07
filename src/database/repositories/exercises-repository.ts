@@ -20,6 +20,7 @@ type ExerciseRow = {
   technique_notes: string | null;
   recommended_rest_seconds: number | null;
   dumbbell_weight_mode: string | null;
+  icon_key: string | null;
   is_favorite: number;
   is_archived: number;
   is_system: number;
@@ -39,6 +40,7 @@ export type ExerciseListOptions = {
   category?: ExerciseCategory;
   muscleGroup?: MuscleGroupId;
   nameQuery?: string;
+  withPhotosOnly?: boolean;
 };
 
 function mapExercise(row: ExerciseRow, muscles: ExerciseMuscle[]): Exercise {
@@ -54,6 +56,7 @@ function mapExercise(row: ExerciseRow, muscles: ExerciseMuscle[]): Exercise {
       techniqueNotes: row.technique_notes,
       recommendedRestSeconds: row.recommended_rest_seconds,
       dumbbellWeightMode: row.dumbbell_weight_mode,
+      iconKey: row.icon_key ?? null,
       isFavorite: row.is_favorite === 1,
       isArchived: row.is_archived === 1,
       isSystem: row.is_system === 1,
@@ -156,6 +159,14 @@ export async function listExercises(
     );
     params.push(options.muscleGroup);
   }
+  if (options.withPhotosOnly) {
+    clauses.push(
+      `EXISTS (
+        SELECT 1 FROM exercise_photos ep
+        WHERE ep.exercise_id = exercises.id
+      )`,
+    );
+  }
 
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = await db.getAllAsync<ExerciseRow>(
@@ -191,9 +202,9 @@ async function insertExerciseRow(db: SQLiteDatabase, exercise: Exercise): Promis
   await db.runAsync(
     `INSERT INTO exercises (
       id, catalog_key, name, category, load_kind, technique_description, technique_notes,
-      recommended_rest_seconds, dumbbell_weight_mode, is_favorite, is_archived, is_system,
+      recommended_rest_seconds, dumbbell_weight_mode, icon_key, is_favorite, is_archived, is_system,
       created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     exercise.id,
     exercise.catalogKey,
     exercise.name,
@@ -203,6 +214,7 @@ async function insertExerciseRow(db: SQLiteDatabase, exercise: Exercise): Promis
     exercise.techniqueNotes,
     exercise.recommendedRestSeconds,
     exercise.dumbbellWeightMode,
+    exercise.iconKey,
     toDbFlag(exercise.isFavorite),
     toDbFlag(exercise.isArchived),
     toDbFlag(exercise.isSystem),
@@ -247,8 +259,8 @@ export async function updateExercise(db: SQLiteDatabase, exercise: Exercise): Pr
       await db.runAsync(
         `UPDATE exercises SET
           name = ?, category = ?, load_kind = ?, technique_description = ?, technique_notes = ?,
-          recommended_rest_seconds = ?, dumbbell_weight_mode = ?, is_favorite = ?, is_archived = ?,
-          updated_at = ?
+          recommended_rest_seconds = ?, dumbbell_weight_mode = ?, icon_key = ?, is_favorite = ?,
+          is_archived = ?, updated_at = ?
         WHERE id = ?`,
         parsed.name,
         parsed.category,
@@ -257,6 +269,7 @@ export async function updateExercise(db: SQLiteDatabase, exercise: Exercise): Pr
         parsed.techniqueNotes,
         parsed.recommendedRestSeconds,
         parsed.dumbbellWeightMode,
+        parsed.iconKey,
         toDbFlag(parsed.isFavorite),
         toDbFlag(parsed.isArchived),
         parsed.updatedAt,

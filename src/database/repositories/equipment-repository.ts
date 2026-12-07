@@ -38,6 +38,7 @@ type LinkRow = {
 export type EquipmentListOptions = {
   includeArchived?: boolean;
   nameQuery?: string;
+  withPhotosOnly?: boolean;
 };
 
 function mapEquipment(row: EquipmentRow): Equipment {
@@ -93,6 +94,14 @@ export async function listEquipment(
   const clauses: string[] = [];
   if (!options.includeArchived) {
     clauses.push('is_archived = 0');
+  }
+  if (options.withPhotosOnly) {
+    clauses.push(
+      `EXISTS (
+        SELECT 1 FROM equipment_photos ep
+        WHERE ep.equipment_id = equipment.id
+      )`,
+    );
   }
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = await db.getAllAsync<EquipmentRow>(`SELECT * FROM equipment ${where}`);

@@ -14,6 +14,8 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ExerciseIcon } from '@/components/exercise-icon';
+import { SessionPhotosSheet } from '@/components/session-photos-sheet';
 import { CardioBikePanel } from '@/components/workout/cardio-bike-panel';
 import { CardioSwimmingPanel } from '@/components/workout/cardio-swimming-panel';
 import { CardioTreadmillPanel } from '@/components/workout/cardio-treadmill-panel';
@@ -23,6 +25,7 @@ import { StrengthSetsPanel } from '@/components/workout/strength-sets-panel';
 import { listCardioIntervalsBySession } from '@/database/repositories/cardio-intervals-repository';
 import { WorkoutStatusRow } from '@/components/workout-status-row';
 import { OverflowMenu } from '@/components/ui/overflow-menu';
+import { getExercise } from '@/database/repositories/exercises-repository';
 import { getAppSettings } from '@/database/repositories/settings-repository';
 import { listStrengthSetsByWorkoutItem } from '@/database/repositories/strength-sets-repository';
 import { listWorkoutItemsBySession } from '@/database/repositories/workout-items-repository';
@@ -338,6 +341,8 @@ export default function ActiveWorkoutScreen() {
   >({});
   const [pendingOpenSetId, setPendingOpenSetId] = useState<string | null>(null);
   const [completedExpanded, setCompletedExpanded] = useState(false);
+  const [photosOpen, setPhotosOpen] = useState(false);
+  const [iconByExerciseId, setIconByExerciseId] = useState<Record<string, string | null>>({});
   const settings = useAppStore((state) => state.settings);
 
   const reload = useCallback(async () => {
@@ -368,6 +373,16 @@ export default function ActiveWorkoutScreen() {
     }
     setItems(views);
     setConfirmedCount(await countConfirmedResults(db, next.id));
+
+    const iconMap: Record<string, string | null> = {};
+    const uniqueExerciseIds = [...new Set(views.map((view) => view.item.exerciseId))];
+    await Promise.all(
+      uniqueExerciseIds.map(async (exerciseId) => {
+        const exercise = await getExercise(db, exerciseId);
+        iconMap[exerciseId] = exercise?.iconKey ?? null;
+      }),
+    );
+    setIconByExerciseId(iconMap);
 
     const preferred = await getActiveWorkoutItemPreference(db, next.id);
     const resolved = resolveActiveWorkoutItemId(views, preferred);
@@ -936,11 +951,13 @@ export default function ActiveWorkoutScreen() {
             {activeView ? (
               <ActiveExerciseCard
                 view={activeView}
+                iconKey={iconByExerciseId[activeView.item.exerciseId] ?? null}
                 isOpenSession={Boolean(isOpen)}
                 busy={busy}
                 palette={palette}
                 weightStepKg={1}
                 preferredPoolLengthMeters={settings.preferredPoolLengthMeters}
+                onOpenPhotos={() => setPhotosOpen(true)}
                 previous={
                   settings.suggestPreviousResultsEnabled
                     ? (previousByItem[activeView.item.id] ?? null)
@@ -1197,12 +1214,25 @@ export default function ActiveWorkoutScreen() {
           </>
         )}
       </ScrollView>
+      {activeView ? (
+        <SessionPhotosSheet
+          key={activeView.item.id}
+          visible={photosOpen}
+          exerciseId={activeView.item.exerciseId}
+          exerciseName={activeView.item.exerciseNameSnapshot}
+          equipmentId={activeView.item.equipmentId}
+          equipmentName={equipmentNameFromItem(activeView.item)}
+          editable={Boolean(isOpen)}
+          onClose={() => setPhotosOpen(false)}
+        />
+      ) : null}
     </KeyboardAvoidingView>
   );
 }
 
 function ActiveExerciseCard(props: {
   view: WorkoutItemWithSets;
+  iconKey: string | null;
   isOpenSession: boolean;
   busy: boolean;
   palette: ReturnType<typeof useResolvedTheme>['palette'];
@@ -1211,6 +1241,7 @@ function ActiveExerciseCard(props: {
   previous: PreviousComparableResult | null;
   pendingOpenSetId: string | null;
   onPendingOpenConsumed: () => void;
+  onOpenPhotos: () => void;
   onSaveSet: (input: {
     set: StrengthSet;
     weightKg: number | null;
@@ -1236,6 +1267,7 @@ function ActiveExerciseCard(props: {
 }) {
   const {
     view,
+    iconKey,
     isOpenSession,
     busy,
     palette,
@@ -1244,6 +1276,7 @@ function ActiveExerciseCard(props: {
     previous,
     pendingOpenSetId,
     onPendingOpenConsumed,
+    onOpenPhotos,
     onSaveSet,
     onConfirmCardio,
     onCompleteExercise,
@@ -1397,9 +1430,15 @@ function ActiveExerciseCard(props: {
           ) : null}
         </View>
 
-        <Text variant="titleLarge" style={{ color: palette.text }}>
-          {item.exerciseNameSnapshot}
-        </Text>
+        <View style={styles.activeTitleRow}>
+          <ExerciseIcon iconKey={iconKey} size={28} color={palette.text} />
+          <Text variant="titleLarge" style={{ color: palette.text, flex: 1 }}>
+            {item.exerciseNameSnapshot}
+          </Text>
+          <Button compact mode="outlined" icon="image-outline" onPress={onOpenPhotos}>
+            Фото
+          </Button>
+        </View>
         {equipmentName ? (
           <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
             {equipmentName}
@@ -1545,6 +1584,7 @@ const styles = StyleSheet.create({
   activeStrip: { width: 4 },
   activeBody: { flex: 1, gap: 8, padding: 14 },
   activeHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  activeTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   listBlock: { gap: 8 },
   sectionHeader: {
     alignItems: 'center',

@@ -14,6 +14,7 @@ import {
 } from '@/database/repositories/schedule-reasons-repository';
 import { exerciseSchema, type Exercise } from '@/domain/exercises/schemas';
 import { STARTER_EXERCISES } from '@/domain/exercises/starter-catalog';
+import { suggestedExerciseIconKey } from '@/domain/icons/exercise-icon-registry';
 import { SYSTEM_SCHEDULE_REASONS } from '@/domain/schedule/constants';
 import { scheduleChangeReasonSchema } from '@/domain/schedule/schemas';
 import { nowIsoUtc } from '@/utils/datetime';
@@ -36,6 +37,7 @@ function buildStarterExercise(
     techniqueNotes: null,
     recommendedRestSeconds: definition.recommendedRestSeconds,
     dumbbellWeightMode: definition.dumbbellWeightMode,
+    iconKey: suggestedExerciseIconKey(definition.category, definition.loadKind),
     isFavorite: false,
     isArchived: false,
     isSystem: true,

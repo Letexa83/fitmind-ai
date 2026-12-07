@@ -3,6 +3,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { insertExercise, updateExercise } from '@/database/repositories/exercises-repository';
 import type { DumbbellWeightMode, ExerciseCategory, LoadKind } from '@/domain/exercises/constants';
 import { exerciseSchema, type Exercise, type ExerciseMuscle } from '@/domain/exercises/schemas';
+import { suggestedExerciseIconKey } from '@/domain/icons/exercise-icon-registry';
 import type { MuscleGroupId } from '@/domain/profile/constants';
 import { createId } from '@/utils/id';
 import { nowIsoUtc } from '@/utils/datetime';
@@ -15,20 +16,27 @@ export type ExerciseDraft = {
   techniqueNotes: string;
   recommendedRestSeconds: string;
   dumbbellWeightMode: DumbbellWeightMode | null;
+  iconKey: string;
+  /** Пользователь явно выбрал иконку — не перезаписывать при смене категории. */
+  iconKeyLocked: boolean;
   isFavorite: boolean;
   primaryMuscle: MuscleGroupId | null;
   secondaryMuscles: MuscleGroupId[];
 };
 
 export function createEmptyExerciseDraft(): ExerciseDraft {
+  const category: ExerciseCategory = 'machines';
+  const loadKind: LoadKind = 'strength';
   return {
     name: '',
-    category: 'machines',
-    loadKind: 'strength',
+    category,
+    loadKind,
     techniqueDescription: '',
     techniqueNotes: '',
     recommendedRestSeconds: '',
     dumbbellWeightMode: null,
+    iconKey: suggestedExerciseIconKey(category, loadKind),
+    iconKeyLocked: false,
     isFavorite: false,
     primaryMuscle: null,
     secondaryMuscles: [],
@@ -46,6 +54,8 @@ export function exerciseToDraft(exercise: Exercise): ExerciseDraft {
     recommendedRestSeconds:
       exercise.recommendedRestSeconds === null ? '' : String(exercise.recommendedRestSeconds),
     dumbbellWeightMode: exercise.dumbbellWeightMode,
+    iconKey: exercise.iconKey ?? suggestedExerciseIconKey(exercise.category, exercise.loadKind),
+    iconKeyLocked: exercise.iconKey !== null,
     isFavorite: exercise.isFavorite,
     primaryMuscle: primary?.muscleGroup ?? null,
     secondaryMuscles: exercise.muscles
@@ -68,6 +78,23 @@ export function loadKindForCategory(category: ExerciseCategory, selected: LoadKi
     return selected;
   }
   return 'strength';
+}
+
+export function applyCategoryToDraft(
+  draft: ExerciseDraft,
+  category: ExerciseCategory,
+): ExerciseDraft {
+  const loadKind = loadKindForCategory(
+    category,
+    category === 'other_cardio' ? draft.loadKind : 'strength',
+  );
+  return {
+    ...draft,
+    category,
+    loadKind,
+    dumbbellWeightMode: category === 'dumbbells' ? (draft.dumbbellWeightMode ?? 'per_dumbbell') : null,
+    iconKey: draft.iconKeyLocked ? draft.iconKey : suggestedExerciseIconKey(category, loadKind),
+  };
 }
 
 export async function saveExerciseDraft(
@@ -99,6 +126,7 @@ export function exerciseFromDraft(draft: ExerciseDraft, existing: Exercise | nul
     draft.category === 'dumbbells' ? (draft.dumbbellWeightMode ?? 'per_dumbbell') : null;
   const muscles = musclesFromDraft(draft.primaryMuscle, draft.secondaryMuscles);
   const now = nowIsoUtc();
+  const iconKey = draft.iconKey.trim() || suggestedExerciseIconKey(draft.category, loadKind);
 
   return exerciseSchema.parse({
     id: existing?.id ?? createId(),
@@ -110,6 +138,7 @@ export function exerciseFromDraft(draft: ExerciseDraft, existing: Exercise | nul
     techniqueNotes: emptyToNull(draft.techniqueNotes),
     recommendedRestSeconds: parseOptionalRest(draft.recommendedRestSeconds),
     dumbbellWeightMode,
+    iconKey,
     isFavorite: draft.isFavorite,
     isArchived: existing?.isArchived ?? false,
     isSystem: existing?.isSystem ?? false,

@@ -134,16 +134,24 @@ SQLite — единственный источник постоянных дан
 
 ### Сброс профиля
 
-Сейчас удаляются только `user_profile` и `body_measurements`. Настройки приложения сохраняются. Когда появятся тренировки и фото, их нужно явно добавить в `deleteProfileData`.
+Сейчас удаляются только `user_profile` и `body_measurements`. Настройки приложения сохраняются. Тренировки и фото (**012**) в `deleteProfileData` пока не входят — отдельное согласование полного сброса.
+
+### Медиа (4.4)
+
+- Файлы: постоянный `documentDirectory/photos/{exercises|equipment}/…jpg`.
+- Метаданные: `exercise_photos` / `equipment_photos` (relative_path, caption, sort_order, is_primary).
+- Обработка: `expo-image-picker` → `expo-image-manipulator` (JPEG ≤1600, q0.8) → запись файла → insert; при ошибке БД файл удаляется.
+- Orphan-файлы после сбоя удаления: `pending_photo_deletes`, flush при bootstrap.
+- Иконки: ключ в `exercises.icon_key`, реестр в `domain/icons`, UI через `ExerciseIcon`.
 
 ## Дальше
 
 По SPEC.md появятся остальные таблицы и модули:
 
-- фактические тренировки и подходы (4.1–4.3: сессии, сила, кардио `cardio_sessions`/`cardio_intervals`, таймер отдыха, замены, reopen; UI-статусы упражнений ACTIVE/PAUSED и свёрнутые завершённые);
-- фотографии упражнений и тренажёров до эксплуатации в зале;
+- фактические тренировки и подходы (4.1–4.3: сессии, сила, кардио, таймер, замены, reopen);
+- фото/иконки (4.4) — реализованы; body_photos и backup позже;
 - аналитика и измерения сверх начального веса;
-- `src/services/deepseek/`, media и backup;
+- `src/services/deepseek/` и backup;
 - расширение набора автотестов.
 
 Основные функции должны работать без интернета. Сеть понадобится только для ИИ-тренера.

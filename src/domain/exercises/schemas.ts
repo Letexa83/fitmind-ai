@@ -32,6 +32,12 @@ const exerciseObjectSchema = z.object({
   techniqueNotes: optionalText(2000),
   recommendedRestSeconds: z.number().int().min(0).max(3600).nullable(),
   dumbbellWeightMode: z.enum(DUMBBELL_WEIGHT_MODES).nullable(),
+  iconKey: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9_]+$/)
+    .max(64)
+    .nullable(),
   isFavorite: z.boolean(),
   isArchived: z.boolean(),
   isSystem: z.boolean(),

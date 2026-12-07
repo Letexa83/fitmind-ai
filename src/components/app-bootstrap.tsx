@@ -12,6 +12,7 @@ import { getAppSettings } from '@/database/repositories/settings-repository';
 import { deleteProfileData } from '@/features/profile/delete-profile';
 import { runScheduleMaintenance } from '@/features/schedule/maintain-schedule';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
+import { flushPendingPhotoDeletes } from '@/services/media/photo-service';
 import { useAppStore } from '@/stores/app-store';
 import { useOnboardingStore } from '@/stores/onboarding-store';
 
@@ -57,6 +58,11 @@ export function AppBootstrap({ children }: AppBootstrapProps) {
         await runScheduleMaintenance(db);
       } catch {
         // Ошибка календаря не блокирует профиль и настройки.
+      }
+      try {
+        await flushPendingPhotoDeletes(db);
+      } catch {
+        // Очистка orphan-файлов не блокирует запуск.
       }
       setBootstrap({ profile, settings });
     } catch (bootstrapError) {

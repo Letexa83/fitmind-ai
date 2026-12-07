@@ -4,12 +4,15 @@ import { Button, Dialog, Portal, Text } from 'react-native-paper';
 import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 
+import { ExerciseIcon } from '@/components/exercise-icon';
+import { PhotoGalleryEditor } from '@/components/photo-gallery-editor';
 import {
   listEquipmentForExercise,
   linkExerciseEquipment,
   listEquipment,
   unlinkExerciseEquipment,
 } from '@/database/repositories/equipment-repository';
+import { listExercisePhotos } from '@/database/repositories/exercise-photos-repository';
 import { getExercise, updateExercise } from '@/database/repositories/exercises-repository';
 import type { Equipment } from '@/domain/equipment/schemas';
 import {
@@ -18,6 +21,7 @@ import {
   LOAD_KIND_LABEL,
 } from '@/domain/exercises/constants';
 import type { Exercise } from '@/domain/exercises/schemas';
+import type { ExercisePhoto } from '@/domain/media/schemas';
 import { MUSCLE_GROUP_OPTIONS } from '@/domain/profile/constants';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import { nowIsoUtc } from '@/utils/datetime';
@@ -31,6 +35,7 @@ export default function ExerciseDetailScreen() {
   const exerciseId = oneParam(params.id);
   const [exercise, setExercise] = useState<Exercise | null>(null);
   const [equipment, setEquipment] = useState<Equipment[]>([]);
+  const [photos, setPhotos] = useState<ExercisePhoto[]>([]);
   const [linkOpen, setLinkOpen] = useState(false);
   const [available, setAvailable] = useState<Equipment[]>([]);
   const [message, setMessage] = useState<string | null>(null);
@@ -45,6 +50,7 @@ export default function ExerciseDetailScreen() {
     setExercise(current);
     setMissing(current === null);
     setEquipment(current ? await listEquipmentForExercise(db, current.id) : []);
+    setPhotos(current ? await listExercisePhotos(db, current.id) : []);
   }, [db, exerciseId]);
 
   useFocusEffect(
@@ -128,14 +134,21 @@ export default function ExerciseDetailScreen() {
     <View style={[styles.screen, { backgroundColor: palette.background }]}>
       <Stack.Screen options={{ title: exercise.name }} />
       <ScrollView contentContainerStyle={styles.content}>
-        <Text variant="headlineSmall" style={{ color: palette.text }}>
-          {exercise.name}
-        </Text>
+        <View style={styles.titleRow}>
+          <ExerciseIcon iconKey={exercise.iconKey} size={32} color={palette.primary} />
+          <Text variant="headlineSmall" style={{ color: palette.text, flex: 1 }}>
+            {exercise.name}
+          </Text>
+        </View>
         <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
           {EXERCISE_CATEGORY_LABEL[exercise.category]} · {LOAD_KIND_LABEL[exercise.loadKind]}
           {exercise.isArchived ? ' · в архиве' : ''}
           {exercise.isFavorite ? ' · избранное' : ''}
         </Text>
+        <PhotoGalleryEditor
+          owner={{ kind: 'exercise', ownerId: exercise.id, photos }}
+          onChanged={load}
+        />
         {exercise.dumbbellWeightMode ? (
           <Text variant="bodyMedium" style={{ color: palette.text }}>
             {DUMBBELL_WEIGHT_MODE_LABEL[exercise.dumbbellWeightMode]}
@@ -257,6 +270,11 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 16,
     paddingBottom: 32,
+  },
+  titleRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 12,
   },
   row: {
     flexDirection: 'row',
