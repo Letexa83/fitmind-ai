@@ -11,6 +11,7 @@ import {
 } from '@/features/schedule/event-draft';
 import { isValidLocalDate } from '@/features/schedule/local-dates';
 import { nextRescheduleState } from '@/features/schedule/reschedule-state';
+import { assertScheduledWorkoutMutable } from '@/features/workout/protect-history';
 import { nowIsoUtc } from '@/utils/datetime';
 
 export type RescheduleWorkoutInput = {
@@ -36,6 +37,7 @@ export async function rescheduleWorkout(
   if (current.status !== 'PLANNED') {
     throw new Error('Переносить можно только запланированную тренировку.');
   }
+  await assertScheduledWorkoutMutable(db, current.id, 'перенос');
   if (current.localDate === input.localDate) {
     throw new Error('Дата не изменилась.');
   }

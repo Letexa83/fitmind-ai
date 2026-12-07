@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AppState, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, AppState, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { Button, IconButton, Text } from 'react-native-paper';
@@ -9,10 +9,20 @@ import { ActivityMetric } from '@/components/activity-metric';
 import { FloatingScheduleDialog } from '@/components/schedule-dialogs';
 import { SectionCard } from '@/components/section-card';
 import { useScheduleActions } from '@/components/schedule-action-host';
-import { ScheduledWorkoutCard } from '@/components/scheduled-workout-card';
+import { TodayWorkoutCard } from '@/components/today-workout-card';
 import { getLatestWeightKg } from '@/database/repositories/measurements-repository';
-import { demoCoach } from '@/features/today/demo-today';
+import { findOpenWorkoutSession } from '@/database/repositories/workout-sessions-repository';
+import type { WorkoutSession } from '@/domain/workout/schemas';
+import { WORKOUT_SESSION_STATUS_LABEL } from '@/domain/workout/constants';
+import { promptCompleteWorkoutSession } from '@/features/workout/complete-session-prompt';
+import { pauseWorkoutSession, resumeWorkoutSession } from '@/features/workout/pause-resume-session';
+import { reopenWorkoutSession } from '@/features/workout/reopen-session';
 import { loadTodayDashboard, type TodayDashboard } from '@/features/today/load-today';
+import {
+  buildTodayWorkoutEntries,
+  partitionTodayWorkoutEntries,
+  type TodayWorkoutEntry,
+} from '@/features/today/today-workout-entries';
 import { runScheduleMaintenance } from '@/features/schedule/maintain-schedule';
 import { weekdayOfLocalDate, weekdayShortLabel } from '@/features/schedule/local-dates';
 import {
@@ -22,6 +32,8 @@ import {
   type FloatingQueuePreview,
 } from '@/features/schedule/schedule-floating';
 import { primaryScheduleMark } from '@/features/schedule/status-mark';
+import { openOrStartScheduledWorkout } from '@/features/workout/open-or-start-scheduled';
+import { startFreeSession } from '@/features/workout/start-free-session';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
 import { useAppStore } from '@/stores/app-store';
 import { useCalendarUiStore } from '@/stores/calendar-ui-store';
@@ -29,6 +41,7 @@ import { formatDisplayDateWithWeekday } from '@/utils/display-date';
 import { toLocalDateString } from '@/utils/datetime';
 import { errorMessage } from '@/utils/error-message';
 import { formatWeightKg } from '@/utils/number-input';
+import { appHref } from '@/utils/route-params';
 
 function openCalendar(input?: {
   selectedDate?: string | null;
@@ -57,6 +70,10 @@ export default function TodayScreen() {
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [conflictCount, setConflictCount] = useState(0);
+  const [openSession, setOpenSession] = useState<WorkoutSession | null>(null);
+  const [todayEntries, setTodayEntries] = useState<TodayWorkoutEntry[]>([]);
+  const [startBusy, setStartBusy] = useState(false);
+  const [completedExpanded, setCompletedExpanded] = useState(false);
 
   const refresh = useCallback(async () => {
     const today = toLocalDateString();
@@ -67,19 +84,219 @@ export default function TodayScreen() {
       warning = errorMessage(error);
     }
     try {
-      const [data, weight, floatingQueue] = await Promise.all([
+      const [data, weight, floatingQueue, open] = await Promise.all([
         loadTodayDashboard(db, { today, weekStartsOn }),
         getLatestWeightKg(db),
         peekFloatingQueue(db),
+        findOpenWorkoutSession(db),
       ]);
+      const entries = await buildTodayWorkoutEntries(db, {
+        today,
+        todayViews: data.todayWorkouts,
+      });
       setDashboard(data);
       setLatestWeightKg(weight);
       setQueue(floatingQueue);
+      setOpenSession(open);
+      setTodayEntries(entries);
       setMessage(warning);
     } catch (error) {
       setMessage(errorMessage(error));
     }
   }, [db, weekStartsOn]);
+
+  const goToSession = useCallback((sessionId: string) => {
+    router.push(appHref(`/workout/${sessionId}`));
+  }, []);
+
+  const confirmReopen = useCallback(
+    (session: WorkoutSession) => {
+      Alert.alert(
+        'Возобновить тренировку?',
+        'Все ранее записанные результаты будут сохранены.',
+        [
+          { text: 'Отмена', style: 'cancel' },
+          {
+            text: 'Возобновить',
+            onPress: () => {
+              void (async () => {
+                setStartBusy(true);
+                try {
+                  const result = await reopenWorkoutSession(db, session.id);
+                  if (result.kind === 'blocked_other_open') {
+                    Alert.alert(
+                      'Сейчас выполняется другая тренировка',
+                      `«${result.openSession.title}» (${WORKOUT_SESSION_STATUS_LABEL[result.openSession.status]}). Сначала продолжите или завершите её.`,
+                      [
+                        { text: 'Отмена', style: 'cancel' },
+                        {
+                          text: 'К текущей',
+                          onPress: () => goToSession(result.openSession.id),
+                        },
+                      ],
+                    );
+                    return;
+                  }
+                  goToSession(result.session.id);
+                  await refresh();
+                } catch (error) {
+                  setMessage(errorMessage(error));
+                } finally {
+                  setStartBusy(false);
+                }
+              })();
+            },
+          },
+        ],
+      );
+    },
+    [db, goToSession, refresh],
+  );
+
+  const startScheduled = useCallback(
+    async (scheduledWorkoutId: string, confirmEarlyStart = false) => {
+      setStartBusy(true);
+      setMessage(null);
+      try {
+        const result = await openOrStartScheduledWorkout(db, scheduledWorkoutId, {
+          confirmEarlyStart,
+        });
+        if (result.blockedOpenSession) {
+          Alert.alert(
+            'Сейчас выполняется другая тренировка',
+            `«${result.blockedOpenSession.title}» (${WORKOUT_SESSION_STATUS_LABEL[result.blockedOpenSession.status]}). Её нужно продолжить или завершить — иначе плановая не начнётся.`,
+            [
+              { text: 'Отмена', style: 'cancel' },
+              {
+                text: 'К текущей',
+                onPress: () => goToSession(result.blockedOpenSession!.id),
+              },
+            ],
+          );
+          return;
+        }
+        goToSession(result.session.id);
+        await refresh();
+      } catch (error) {
+        const text = errorMessage(error);
+        if (text.includes('Подтвердите ранний старт') && !confirmEarlyStart) {
+          Alert.alert('Ранний старт', text, [
+            { text: 'Отмена', style: 'cancel' },
+            {
+              text: 'Начать сейчас',
+              onPress: () => {
+                void openOrStartScheduledWorkout(db, scheduledWorkoutId, {
+                  confirmEarlyStart: true,
+                })
+                  .then((early) => {
+                    if (early.blockedOpenSession) {
+                      Alert.alert(
+                        'Сейчас выполняется другая тренировка',
+                        `«${early.blockedOpenSession.title}». Сначала продолжите или завершите её.`,
+                        [
+                          { text: 'Отмена', style: 'cancel' },
+                          {
+                            text: 'К текущей',
+                            onPress: () => goToSession(early.blockedOpenSession!.id),
+                          },
+                        ],
+                      );
+                      return;
+                    }
+                    goToSession(early.session.id);
+                    return refresh();
+                  })
+                  .catch((earlyError: unknown) => setMessage(errorMessage(earlyError)));
+              },
+            },
+          ]);
+          return;
+        }
+        setMessage(text);
+      } finally {
+        setStartBusy(false);
+      }
+    },
+    [db, goToSession, refresh],
+  );
+
+  const handleStartFree = useCallback(async () => {
+    setStartBusy(true);
+    setMessage(null);
+    try {
+      const result = await startFreeSession(db);
+      if (result.kind === 'blocked_other_open') {
+        Alert.alert(
+          'Сейчас выполняется другая тренировка',
+          `«${result.openSession.title}». Сначала продолжите или завершите её.`,
+          [
+            { text: 'Отмена', style: 'cancel' },
+            { text: 'К текущей', onPress: () => goToSession(result.openSession.id) },
+          ],
+        );
+        return;
+      }
+      goToSession(result.session.id);
+      await refresh();
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      setStartBusy(false);
+    }
+  }, [db, goToSession, refresh]);
+
+  const handlePause = useCallback(
+    (sessionId: string) => {
+      void (async () => {
+        setStartBusy(true);
+        try {
+          await pauseWorkoutSession(db, sessionId);
+          await refresh();
+        } catch (error) {
+          setMessage(errorMessage(error));
+        } finally {
+          setStartBusy(false);
+        }
+      })();
+    },
+    [db, refresh],
+  );
+
+  const handleResumeExecution = useCallback(
+    (sessionId: string) => {
+      void (async () => {
+        setStartBusy(true);
+        try {
+          await resumeWorkoutSession(db, sessionId);
+          goToSession(sessionId);
+          await refresh();
+        } catch (error) {
+          setMessage(errorMessage(error));
+        } finally {
+          setStartBusy(false);
+        }
+      })();
+    },
+    [db, goToSession, refresh],
+  );
+
+  const handleComplete = useCallback(
+    (sessionId: string) => {
+      void promptCompleteWorkoutSession(db, {
+        sessionId,
+        onAfterComplete: async () => {
+          await refresh();
+        },
+        onDiscard: async () => {
+          await refresh();
+        },
+        onAddExercise: () => {
+          goToSession(sessionId);
+        },
+      });
+    },
+    [db, goToSession, refresh],
+  );
 
   const actions = useScheduleActions(() => {
     void refresh();
@@ -100,16 +317,40 @@ export default function TodayScreen() {
     return () => subscription.remove();
   }, [refresh]);
 
+  const { main: mainEntries, completed: completedEntries } = useMemo(
+    () => partitionTodayWorkoutEntries(todayEntries),
+    [todayEntries],
+  );
+
+  const weekDoneCount = useMemo(() => {
+    if (!dashboard) {
+      return 0;
+    }
+    return dashboard.weekWorkouts.filter(
+      (view) =>
+        view.workout.status === 'COMPLETED' ||
+        view.workout.status === 'PARTIALLY_COMPLETED',
+    ).length;
+  }, [dashboard]);
+
   const realWeightKg = latestWeightKg ?? profile?.currentWeightKg ?? null;
   const realWeightLabel = realWeightKg !== null ? formatWeightKg(realWeightKg) : null;
-  const plannedToday =
-    dashboard?.todayWorkouts.filter((view) => view.workout.status === 'PLANNED') ?? [];
-  const visibleToday = dashboard?.todayWorkouts ?? [];
+
+  const cardHandlers = {
+    onStartScheduled: (scheduledWorkoutId: string) => {
+      void startScheduled(scheduledWorkoutId);
+    },
+    onOpenSession: goToSession,
+    onReopenSession: confirmReopen,
+    onPauseSession: handlePause,
+    onResumeExecution: handleResumeExecution,
+    onCompleteSession: handleComplete,
+  };
 
   return (
     <View style={[styles.screen, { backgroundColor: palette.background }]}>
       <ScrollView
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 8, paddingBottom: 16 }]}>
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + 6, paddingBottom: 16 }]}>
         <View style={styles.header}>
           <View style={styles.headerText}>
             <Text variant="headlineSmall" style={{ color: palette.text }}>
@@ -121,11 +362,6 @@ export default function TodayScreen() {
               onPress={() => openCalendar({ selectedDate: dashboard?.today ?? null })}>
               {dashboard ? formatDisplayDateWithWeekday(dashboard.today) : ''}
             </Text>
-            {realWeightLabel ? (
-              <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-                {`Вес ${realWeightLabel} кг`}
-              </Text>
-            ) : null}
           </View>
           <IconButton
             accessibilityLabel="Настройки"
@@ -150,7 +386,21 @@ export default function TodayScreen() {
           </Text>
         ) : null}
 
-        {dashboard && !dashboard.activeProgram && visibleToday.length === 0 ? (
+        {(realWeightLabel || dashboard) && (
+          <View style={[styles.statsRow, { borderColor: palette.border }]}>
+            {realWeightLabel ? (
+              <ActivityMetric label="Вес" value={`${realWeightLabel} кг`} />
+            ) : null}
+            {dashboard ? (
+              <ActivityMetric label="За неделю" value={String(weekDoneCount)} />
+            ) : null}
+          </View>
+        )}
+
+        {dashboard &&
+        !dashboard.activeProgram &&
+        dashboard.todayWorkouts.length === 0 &&
+        todayEntries.length === 0 ? (
           <SectionCard title="Нет активной программы">
             <Text variant="bodyMedium" style={{ color: palette.text }}>
               Создайте программу, добавьте типы тренировок и опубликуйте её. Затем сделайте программу
@@ -165,12 +415,14 @@ export default function TodayScreen() {
         {dashboard?.missedCount ? (
           <SectionCard title="Пропуски" accentColor={palette.warning}>
             <Text variant="bodyMedium" style={{ color: palette.text }}>
-              {`Пропущено на этой неделе: ${dashboard.missedCount}. Это отметка календаря.`}
+              {`Пропущено на этой неделе: ${dashboard.missedCount}.`}
             </Text>
           </SectionCard>
         ) : null}
 
-        {dashboard && visibleToday.length === 0 && (dashboard.activeProgram || dashboard.nearest) ? (
+        {dashboard &&
+        dashboard.todayWorkouts.length === 0 &&
+        (dashboard.activeProgram || dashboard.nearest) ? (
           <SectionCard title="Сегодня отдых">
             <Text variant="bodyMedium" style={{ color: palette.text }}>
               На сегодня тренировка не запланирована.
@@ -213,48 +465,64 @@ export default function TodayScreen() {
           </SectionCard>
         ) : null}
 
-        {visibleToday.map((view) => (
-          <ScheduledWorkoutCard
-            key={view.workout.id}
-            view={view}
+        {mainEntries.map((entry) => (
+          <TodayWorkoutCard
+            key={entry.key}
+            entry={entry}
             actions={actions}
-            showOriginalDate
+            handlers={cardHandlers}
+            hasOpenSession={Boolean(openSession)}
+            openSessionId={openSession?.id ?? null}
+            startBusy={startBusy}
           />
         ))}
 
-        {plannedToday.length > 0 ? (
-          <View style={styles.startBlock}>
-            <Button mode="contained" disabled style={styles.startButton}>
-              Начать тренировку
-            </Button>
-            <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-              На следующем этапе
-            </Text>
+        {completedEntries.length > 0 ? (
+          <View style={styles.completedBlock}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: completedExpanded }}
+              onPress={() => setCompletedExpanded((value) => !value)}
+              style={styles.completedHeader}>
+              <Text variant="titleSmall" style={{ color: palette.text, flex: 1 }}>
+                {`Завершённые тренировки · ${completedEntries.length}`}
+              </Text>
+              <Text variant="bodySmall" style={{ color: palette.textMuted }}>
+                {completedExpanded ? 'свернуть' : 'показать'}
+              </Text>
+            </Pressable>
+            {completedExpanded
+              ? completedEntries.map((entry) => (
+                  <TodayWorkoutCard
+                    key={entry.key}
+                    entry={entry}
+                    actions={actions}
+                    handlers={cardHandlers}
+                    hasOpenSession={Boolean(openSession)}
+                    openSessionId={openSession?.id ?? null}
+                    startBusy={startBusy}
+                  />
+                ))
+              : null}
           </View>
         ) : null}
 
-        {realWeightLabel ? (
-          <SectionCard title="Последний вес">
-            <Text variant="headlineSmall" style={{ color: palette.text }}>
-              {`${realWeightLabel} кг`}
-            </Text>
-            <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-              Из журнала измерений на этом телефоне.
-            </Text>
-          </SectionCard>
-        ) : null}
+        <Button
+          mode="outlined"
+          icon="plus"
+          disabled={startBusy || Boolean(openSession)}
+          onPress={() => void handleStartFree()}>
+          {openSession ? 'Свободная · есть открытая' : 'Свободная тренировка'}
+        </Button>
 
         {dashboard ? (
-          <SectionCard title="Неделя в календаре">
-            <Button compact mode="text" onPress={() => openCalendar({ selectedDate: dashboard.today })}>
+          <SectionCard title="Неделя">
+            <Button
+              compact
+              mode="text"
+              onPress={() => openCalendar({ selectedDate: dashboard.today })}>
               Открыть календарь
             </Button>
-            <View style={styles.metricsGrid}>
-              <ActivityMetric label="План" value={String(dashboard.weekCounts.planned)} />
-              <ActivityMetric label="Отменено" value={String(dashboard.weekCounts.cancelled)} />
-              <ActivityMetric label="Пропущено" value={String(dashboard.weekCounts.missed)} />
-              <ActivityMetric label="Перенесено" value={String(dashboard.weekCounts.rescheduled)} />
-            </View>
             <View style={styles.weekRow}>
               {dashboard.weekDates.map((date) => {
                 const dayWorkouts = dashboard.weekWorkouts.filter(
@@ -293,15 +561,6 @@ export default function TodayScreen() {
             </View>
           </SectionCard>
         ) : null}
-
-        <SectionCard accentColor={palette.ai} showDemoBadge title="ИИ-тренер">
-          <Text variant="bodyMedium" style={{ color: palette.text }}>
-            {demoCoach.hasNewRecommendation ? 'Есть новая рекомендация' : 'Новых рекомендаций нет'}
-          </Text>
-          <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-            {demoCoach.summary}
-          </Text>
-        </SectionCard>
       </ScrollView>
       <FloatingScheduleDialog
         visible={scheduleOpen}
@@ -341,7 +600,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
-    gap: 12,
+    gap: 8,
     paddingHorizontal: 16,
   },
   header: {
@@ -359,16 +618,23 @@ const styles = StyleSheet.create({
     margin: 0,
     width: 44,
   },
-  startBlock: {
-    gap: 4,
-  },
-  startButton: {
+  statsRow: {
     borderRadius: 12,
-  },
-  metricsGrid: {
+    borderWidth: 1,
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+    padding: 8,
+  },
+  completedBlock: {
+    gap: 8,
+  },
+  completedHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    minHeight: 48,
+    paddingVertical: 4,
   },
   weekRow: {
     flexDirection: 'row',

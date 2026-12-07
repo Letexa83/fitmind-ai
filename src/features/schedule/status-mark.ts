@@ -3,15 +3,14 @@ import {
   SCHEDULE_STATUS_LABEL,
   type ScheduleStatus,
 } from '@/domain/schedule/constants';
-
-const SHORT_LABEL: Record<ScheduleStatus, string> = {
-  PLANNED: 'План',
-  IN_PROGRESS: 'Идёт',
-  COMPLETED: 'Готово',
-  CANCELLED: 'Отмена',
-  MISSED: 'Пропуск',
-  EXCLUDED_FROM_PLAN: 'Искл.',
-};
+import { resolveUserFacingWorkoutStatus } from '@/features/workout/resolve-user-facing-status';
+import {
+  WORKOUT_STATUS_COLOR,
+  WORKOUT_STATUS_ICON,
+  WORKOUT_STATUS_LABEL,
+  WORKOUT_STATUS_SHORT_LABEL,
+  type UserFacingWorkoutStatus,
+} from '@/theme/workout-status';
 
 export type ScheduleMark = {
   /** Полная подпись статуса. */
@@ -19,40 +18,45 @@ export type ScheduleMark = {
   /** Короткая подпись для клетки недели. */
   shortLabel: string;
   color: string;
+  icon?: string;
+  userStatus?: UserFacingWorkoutStatus;
 };
+
+export function userFacingStatusMark(status: UserFacingWorkoutStatus): ScheduleMark {
+  return {
+    label: WORKOUT_STATUS_LABEL[status],
+    shortLabel: WORKOUT_STATUS_SHORT_LABEL[status],
+    color: WORKOUT_STATUS_COLOR[status],
+    icon: WORKOUT_STATUS_ICON[status],
+    userStatus: status,
+  };
+}
 
 export function scheduleMark(workout: {
   status: ScheduleStatus;
   isRescheduled: boolean;
 }): ScheduleMark {
+  const userStatus = resolveUserFacingWorkoutStatus({ scheduleStatus: workout.status });
+  const base = userFacingStatusMark(userStatus);
+
   if (workout.isRescheduled && (workout.status === 'PLANNED' || workout.status === 'IN_PROGRESS')) {
     return {
-      label: 'Перенесена',
+      ...base,
+      label: `${base.label} · перенесена`,
       shortLabel: 'Перенос',
       color: SCHEDULE_STATUS_COLOR.RESCHEDULED_MARK,
     };
   }
 
-  return {
-    label: SCHEDULE_STATUS_LABEL[workout.status],
-    shortLabel: SHORT_LABEL[workout.status],
-    color: colorForStatus(workout.status),
-  };
+  return base;
 }
 
 function colorForStatus(status: ScheduleStatus): string {
-  if (status === 'COMPLETED') {
-    return SCHEDULE_STATUS_COLOR.COMPLETED;
+  if (status === 'EXCLUDED_FROM_PLAN') {
+    return SCHEDULE_STATUS_COLOR.EXCLUDED_FROM_PLAN;
   }
-  if (status === 'CANCELLED' || status === 'EXCLUDED_FROM_PLAN') {
-    return status === 'EXCLUDED_FROM_PLAN'
-      ? SCHEDULE_STATUS_COLOR.EXCLUDED_FROM_PLAN
-      : SCHEDULE_STATUS_COLOR.CANCELLED;
-  }
-  if (status === 'MISSED') {
-    return SCHEDULE_STATUS_COLOR.MISSED;
-  }
-  return SCHEDULE_STATUS_COLOR.PLANNED;
+  const user = resolveUserFacingWorkoutStatus({ scheduleStatus: status });
+  return WORKOUT_STATUS_COLOR[user];
 }
 
 /** Что показать в клетке дня, если тренировок несколько. План важнее отмены. */
@@ -65,10 +69,12 @@ export function primaryScheduleMark(
   const rank: Record<ScheduleStatus, number> = {
     PLANNED: 0,
     IN_PROGRESS: 1,
-    MISSED: 2,
-    CANCELLED: 3,
-    COMPLETED: 4,
-    EXCLUDED_FROM_PLAN: 5,
+    PARTIALLY_COMPLETED: 2,
+    ABANDONED: 3,
+    MISSED: 4,
+    CANCELLED: 5,
+    COMPLETED: 6,
+    EXCLUDED_FROM_PLAN: 7,
   };
   const sorted = [...workouts].sort((left, right) => rank[left.status] - rank[right.status]);
   const mark = scheduleMark(sorted[0]);
@@ -79,4 +85,12 @@ export function primaryScheduleMark(
     ...mark,
     shortLabel: `${mark.shortLabel}+${workouts.length - 1}`,
   };
+}
+
+export function scheduleStatusColor(status: ScheduleStatus): string {
+  return colorForStatus(status);
+}
+
+export function scheduleStatusLabel(status: ScheduleStatus): string {
+  return SCHEDULE_STATUS_LABEL[status];
 }

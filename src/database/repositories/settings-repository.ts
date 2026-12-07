@@ -11,6 +11,12 @@ type SettingsRow = {
   vibration_enabled: number;
   sound_enabled: number;
   keep_awake_during_workout: number;
+  auto_start_rest_timer: number;
+  preferred_pool_length_meters: number | null;
+  preferred_swim_stroke: string | null;
+  default_dumbbell_weight_step_kg: number;
+  readiness_survey_pre_enabled: number;
+  readiness_survey_post_enabled: number;
   updated_at: string;
 };
 
@@ -23,6 +29,12 @@ function mapRow(row: SettingsRow): AppSettings {
     vibrationEnabled: row.vibration_enabled === 1,
     soundEnabled: row.sound_enabled === 1,
     keepAwakeDuringWorkout: row.keep_awake_during_workout === 1,
+    autoStartRestTimer: row.auto_start_rest_timer === 1,
+    preferredPoolLengthMeters: row.preferred_pool_length_meters,
+    preferredSwimStroke: row.preferred_swim_stroke,
+    defaultDumbbellWeightStepKg: row.default_dumbbell_weight_step_kg,
+    readinessSurveyPreEnabled: row.readiness_survey_pre_enabled === 1,
+    readinessSurveyPostEnabled: row.readiness_survey_post_enabled === 1,
     updatedAt: row.updated_at,
   });
 }
@@ -47,8 +59,11 @@ export async function saveAppSettings(db: SQLiteDatabase, settings: AppSettings)
   await db.runAsync(
     `INSERT INTO app_settings (
       id, theme_mode, week_starts_on, default_rest_seconds, vibration_enabled,
-      sound_enabled, keep_awake_during_workout, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      sound_enabled, keep_awake_during_workout,
+      auto_start_rest_timer, preferred_pool_length_meters, preferred_swim_stroke,
+      default_dumbbell_weight_step_kg, readiness_survey_pre_enabled, readiness_survey_post_enabled,
+      updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       theme_mode = excluded.theme_mode,
       week_starts_on = excluded.week_starts_on,
@@ -56,6 +71,12 @@ export async function saveAppSettings(db: SQLiteDatabase, settings: AppSettings)
       vibration_enabled = excluded.vibration_enabled,
       sound_enabled = excluded.sound_enabled,
       keep_awake_during_workout = excluded.keep_awake_during_workout,
+      auto_start_rest_timer = excluded.auto_start_rest_timer,
+      preferred_pool_length_meters = excluded.preferred_pool_length_meters,
+      preferred_swim_stroke = excluded.preferred_swim_stroke,
+      default_dumbbell_weight_step_kg = excluded.default_dumbbell_weight_step_kg,
+      readiness_survey_pre_enabled = excluded.readiness_survey_pre_enabled,
+      readiness_survey_post_enabled = excluded.readiness_survey_post_enabled,
       updated_at = excluded.updated_at`,
     parsed.id,
     parsed.themeMode,
@@ -64,6 +85,12 @@ export async function saveAppSettings(db: SQLiteDatabase, settings: AppSettings)
     parsed.vibrationEnabled ? 1 : 0,
     parsed.soundEnabled ? 1 : 0,
     parsed.keepAwakeDuringWorkout ? 1 : 0,
+    parsed.autoStartRestTimer ? 1 : 0,
+    parsed.preferredPoolLengthMeters,
+    parsed.preferredSwimStroke,
+    parsed.defaultDumbbellWeightStepKg,
+    parsed.readinessSurveyPreEnabled ? 1 : 0,
+    parsed.readinessSurveyPostEnabled ? 1 : 0,
     parsed.updatedAt,
   );
 }

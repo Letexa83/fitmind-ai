@@ -1,0 +1,78 @@
+import type { StrengthSet, WorkoutItem } from '@/domain/workout/schemas';
+
+export type WorkoutItemWithSets = {
+  item: WorkoutItem;
+  sets: StrengthSet[];
+};
+
+function confirmedCount(sets: readonly StrengthSet[]): number {
+  return sets.filter((set) => set.status === 'CONFIRMED').length;
+}
+
+function isIncomplete(view: WorkoutItemWithSets): boolean {
+  const status = view.item.status;
+  return status === 'NOT_STARTED' || status === 'IN_PROGRESS' || status === 'PARTIAL';
+}
+
+/**
+ * Выбор раскрытой карточки: сохранённое предпочтение → IN_PROGRESS →
+ * с подтверждёнными подходами → первое незавершённое → первое в списке.
+ */
+export function resolveActiveWorkoutItemId(
+  views: readonly WorkoutItemWithSets[],
+  preferredItemId: string | null,
+): string | null {
+  if (views.length === 0) {
+    return null;
+  }
+
+  if (preferredItemId && views.some((view) => view.item.id === preferredItemId)) {
+    return preferredItemId;
+  }
+
+  const inProgress = views.find((view) => view.item.status === 'IN_PROGRESS');
+  if (inProgress) {
+    return inProgress.item.id;
+  }
+
+  const withResults = views.find(
+    (view) => isIncomplete(view) && confirmedCount(view.sets) > 0,
+  );
+  if (withResults) {
+    return withResults.item.id;
+  }
+
+  const firstIncomplete = views.find(isIncomplete);
+  if (firstIncomplete) {
+    return firstIncomplete.item.id;
+  }
+
+  return views[0]?.item.id ?? null;
+}
+
+export function suggestNextIncompleteItemId(
+  views: readonly WorkoutItemWithSets[],
+  currentItemId: string,
+): string | null {
+  const incomplete = views.filter(isIncomplete);
+  if (incomplete.length === 0) {
+    return null;
+  }
+  const currentIndex = incomplete.findIndex((view) => view.item.id === currentItemId);
+  if (currentIndex >= 0 && currentIndex < incomplete.length - 1) {
+    return incomplete[currentIndex + 1]?.item.id ?? null;
+  }
+  return incomplete.find((view) => view.item.id !== currentItemId)?.item.id ?? null;
+}
+
+export function countItemSetProgress(sets: readonly StrengthSet[]): {
+  confirmed: number;
+  planned: number;
+} {
+  const planned = sets.filter((set) => set.setType === 'WORKING' || set.status === 'CONFIRMED').length;
+  const workingPlanned = sets.filter((set) => set.setType === 'WORKING').length;
+  return {
+    confirmed: confirmedCount(sets),
+    planned: workingPlanned > 0 ? workingPlanned : planned,
+  };
+}

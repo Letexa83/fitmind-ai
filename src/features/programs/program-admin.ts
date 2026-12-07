@@ -324,7 +324,20 @@ export async function assessProgramDeletion(
   const reasons: string[] = [];
   let significantHistory = false;
 
+  const factRow = await db.getFirstAsync<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM workout_sessions
+     WHERE program_id = ? AND status != 'DISCARDED'`,
+    programId,
+  );
+  if ((factRow?.count ?? 0) > 0) {
+    significantHistory = true;
+    reasons.push('Есть фактические тренировочные сессии.');
+  }
+
   for (const workout of workouts) {
+    if (significantHistory) {
+      break;
+    }
     if (workout.isRescheduled) {
       significantHistory = true;
       reasons.push('Есть перенесённые тренировки.');
@@ -335,7 +348,12 @@ export async function assessProgramDeletion(
       reasons.push('Есть отменённые или пропущенные тренировки.');
       break;
     }
-    if (workout.status === 'COMPLETED' || workout.status === 'IN_PROGRESS') {
+    if (
+      workout.status === 'COMPLETED' ||
+      workout.status === 'PARTIALLY_COMPLETED' ||
+      workout.status === 'ABANDONED' ||
+      workout.status === 'IN_PROGRESS'
+    ) {
       significantHistory = true;
       reasons.push('Есть фактические или начатые тренировки.');
       break;
@@ -348,7 +366,7 @@ export async function assessProgramDeletion(
        FROM workout_schedule_events e
        JOIN scheduled_workouts w ON w.id = e.scheduled_workout_id
        WHERE w.program_id = ?
-         AND e.event_type IN ('CANCELLED','MARKED_MISSED','RESCHEDULED','RESTORED','REASON_UPDATED','STARTED','COMPLETED')`,
+         AND e.event_type IN ('CANCELLED','MARKED_MISSED','RESCHEDULED','RESTORED','REASON_UPDATED','STARTED','COMPLETED','PARTIALLY_COMPLETED','ABANDONED','MANUAL_RESULT_ENTERED')`,
       programId,
     );
     if ((eventRow?.count ?? 0) > 0) {

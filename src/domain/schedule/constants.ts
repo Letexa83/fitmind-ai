@@ -2,6 +2,8 @@ export const SCHEDULE_STATUSES = [
   'PLANNED',
   'IN_PROGRESS',
   'COMPLETED',
+  'PARTIALLY_COMPLETED',
+  'ABANDONED',
   'CANCELLED',
   'MISSED',
   'EXCLUDED_FROM_PLAN',
@@ -21,6 +23,11 @@ export const SCHEDULE_EVENT_TYPES = [
   'PROGRAM_VERSION_UPDATED',
   'STARTED',
   'COMPLETED',
+  'PARTIALLY_COMPLETED',
+  'ABANDONED',
+  'DISCARDED_START',
+  'REOPENED',
+  'MANUAL_RESULT_ENTERED',
   'PROGRAM_UNPUBLISHED',
   'SCHEDULE_REGENERATED',
   'EXCLUDED_FROM_PLAN',
@@ -42,6 +49,11 @@ export const SCHEDULE_EVENT_TYPE_LABEL: Record<ScheduleEventType, string> = {
   PROGRAM_VERSION_UPDATED: 'Обновлена версия программы',
   STARTED: 'Начата',
   COMPLETED: 'Завершена',
+  PARTIALLY_COMPLETED: 'Частично выполнена',
+  ABANDONED: 'Прервана',
+  DISCARDED_START: 'Ошибочный запуск отменён',
+  REOPENED: 'Возобновлена',
+  MANUAL_RESULT_ENTERED: 'Результат внесён задним числом',
   PROGRAM_UNPUBLISHED: 'Снятие с публикации',
   SCHEDULE_REGENERATED: 'Перепланирование календаря',
   EXCLUDED_FROM_PLAN: 'Исключена из плана',
@@ -127,17 +139,26 @@ export const SCHEDULE_STATUS_LABEL: Record<ScheduleStatus, string> = {
   PLANNED: 'Запланирована',
   IN_PROGRESS: 'Выполняется',
   COMPLETED: 'Выполнена',
+  PARTIALLY_COMPLETED: 'Частично выполнена',
+  ABANDONED: 'Прервана',
   CANCELLED: 'Отменена',
   MISSED: 'Пропущена',
   EXCLUDED_FROM_PLAN: 'Исключена из плана',
 };
 
+/**
+ * Цвета календарных статусов — согласованы с `theme/workout-status`.
+ * RESCHEDULED_MARK — отдельная метка переноса, не статус жизненного цикла.
+ */
 export const SCHEDULE_STATUS_COLOR = {
-  PLANNED: '#2563EB',
+  PLANNED: '#94A3B8',
   RESCHEDULED_MARK: '#A78BFA',
   COMPLETED: '#22C55E',
-  CANCELLED: '#9CA3AF',
-  MISSED: '#D97706',
-  EXCLUDED_FROM_PLAN: '#6B7280',
+  PARTIALLY_COMPLETED: '#FBBF24',
+  ABANDONED: '#FB923C',
+  IN_PROGRESS: '#3B82F6',
+  CANCELLED: '#F87171',
+  MISSED: '#64748B',
+  EXCLUDED_FROM_PLAN: '#64748B',
   REST: 'transparent',
 } as const;

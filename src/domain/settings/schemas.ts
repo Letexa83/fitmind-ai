@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { SWIM_STROKES } from '@/domain/programs/constants';
+
 export const themeModeSchema = z.enum(['light', 'dark', 'system']);
 export const weekStartsOnSchema = z.enum(['monday', 'sunday']);
 
@@ -11,6 +13,12 @@ export const appSettingsSchema = z.object({
   vibrationEnabled: z.boolean(),
   soundEnabled: z.boolean(),
   keepAwakeDuringWorkout: z.boolean(),
+  autoStartRestTimer: z.boolean(),
+  preferredPoolLengthMeters: z.number().int().min(1).max(100).nullable(),
+  preferredSwimStroke: z.enum(SWIM_STROKES).nullable(),
+  defaultDumbbellWeightStepKg: z.number().min(0.25).max(50),
+  readinessSurveyPreEnabled: z.boolean(),
+  readinessSurveyPostEnabled: z.boolean(),
   updatedAt: z.string().min(1),
 });
 

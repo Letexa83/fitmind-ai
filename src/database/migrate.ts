@@ -5,6 +5,9 @@ import { applyMigration002 } from './migrations/002_exercises_programs_schedule'
 import { applyMigration003 } from './migrations/003_schedule_admin_and_timezone';
 import { applyMigration004 } from './migrations/004_program_duration_days';
 import { applyMigration005 } from './migrations/005_planning_cycles';
+import { applyMigration006 } from './migrations/006_workout_sessions';
+import { applyMigration007 } from './migrations/007_workout_settings';
+import { applyMigration008 } from './migrations/008_session_reopen_events';
 import { seedStage3ReferenceData } from './seeds/stage3-seed';
 
 export type MigrationStep = {
@@ -39,6 +42,21 @@ export const MIGRATIONS: readonly MigrationStep[] = [
     version: 5,
     name: '005_planning_cycles',
     apply: applyMigration005,
+  },
+  {
+    version: 6,
+    name: '006_workout_sessions',
+    apply: applyMigration006,
+  },
+  {
+    version: 7,
+    name: '007_workout_settings',
+    apply: applyMigration007,
+  },
+  {
+    version: 8,
+    name: '008_session_reopen_events',
+    apply: applyMigration008,
   },
 ];
 

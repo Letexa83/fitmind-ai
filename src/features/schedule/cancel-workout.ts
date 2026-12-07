@@ -10,6 +10,7 @@ import {
   appendScheduleEvent,
   type ScheduleReasonChoice,
 } from '@/features/schedule/event-draft';
+import { assertScheduledWorkoutMutable } from '@/features/workout/protect-history';
 import { nowIsoUtc } from '@/utils/datetime';
 
 export type CancelWorkoutInput = {
@@ -35,6 +36,7 @@ export async function cancelWorkout(
   if (current.status !== 'PLANNED') {
     throw new Error('Отменить можно только запланированную тренировку.');
   }
+  await assertScheduledWorkoutMutable(db, current.id, 'отмену');
 
   const reasons = input.reasons ?? [];
   if (reasons.length === 0) {

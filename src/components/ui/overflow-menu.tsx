@@ -9,6 +9,8 @@ export type OverflowMenuItem = {
   onPress: () => void;
   destructive?: boolean;
   disabled?: boolean;
+  /** Короткая причина недоступности (добавляется к title). */
+  disabledReason?: string;
 };
 
 type OverflowMenuProps = {
@@ -34,22 +36,30 @@ export function OverflowMenu({
           icon="dots-vertical"
           iconColor={palette.textMuted}
           size={22}
-          style={{ margin: 0 }}
+          style={{ margin: 0, minHeight: 48, minWidth: 48 }}
           onPress={() => setOpen(true)}
         />
       }>
-      {items.map((item) => (
-        <Menu.Item
-          key={item.key}
-          disabled={item.disabled}
-          onPress={() => {
-            setOpen(false);
-            item.onPress();
-          }}
-          title={item.title}
-          titleStyle={item.destructive ? { color: palette.error } : undefined}
-        />
-      ))}
+      {items.map((item) => {
+        const title =
+          item.disabled && item.disabledReason
+            ? `${item.title} · ${item.disabledReason}`
+            : item.title;
+        return (
+          <Menu.Item
+            key={item.key}
+            disabled={item.disabled}
+            onPress={() => {
+              setOpen(false);
+              if (!item.disabled) {
+                item.onPress();
+              }
+            }}
+            title={title}
+            titleStyle={item.destructive && !item.disabled ? { color: palette.error } : undefined}
+          />
+        );
+      })}
     </Menu>
   );
 }

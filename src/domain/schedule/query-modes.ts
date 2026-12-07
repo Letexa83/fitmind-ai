@@ -18,6 +18,8 @@ export const WORKING_CALENDAR_STATUSES: readonly ScheduleStatus[] = [
   'PLANNED',
   'IN_PROGRESS',
   'COMPLETED',
+  'PARTIALLY_COMPLETED',
+  'ABANDONED',
   'CANCELLED',
   'MISSED',
 ];

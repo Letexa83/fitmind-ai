@@ -28,6 +28,7 @@ export const SWIM_STROKES = [
   'backstroke',
   'butterfly',
   'mixed',
+  'other',
 ] as const;
 
 export type SwimStroke = (typeof SWIM_STROKES)[number];
@@ -38,4 +39,5 @@ export const SWIM_STROKE_LABEL: Record<SwimStroke, string> = {
   backstroke: 'На спине',
   butterfly: 'Баттерфляй',
   mixed: 'Комплекс',
+  other: 'Другой',
 };

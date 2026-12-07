@@ -182,6 +182,8 @@ describe('сценарий 6/9: очистка не восстанавливае
       'PLANNED',
       'IN_PROGRESS',
       'COMPLETED',
+      'PARTIALLY_COMPLETED',
+      'ABANDONED',
       'CANCELLED',
       'MISSED',
     ]);

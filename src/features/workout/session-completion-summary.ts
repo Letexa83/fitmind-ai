@@ -1,0 +1,47 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+
+import { listWorkoutItemsBySession } from '@/database/repositories/workout-items-repository';
+import {
+  countConfirmedResults,
+  getWorkoutSession,
+} from '@/database/repositories/workout-sessions-repository';
+import type { SessionCompletionSummary } from '@/features/workout/complete-session';
+
+export async function buildSessionCompletionSummary(
+  db: SQLiteDatabase,
+  sessionId: string,
+): Promise<SessionCompletionSummary> {
+  const session = await getWorkoutSession(db, sessionId);
+  if (!session) {
+    throw new Error('Тренировка не найдена.');
+  }
+  const items = await listWorkoutItemsBySession(db, sessionId);
+  const confirmedResults = await countConfirmedResults(db, sessionId);
+  const completedItems = items.filter((item) => item.status === 'COMPLETED').length;
+  const partialItems = items.filter((item) => item.status === 'PARTIAL').length;
+  const remainingItems = items.filter(
+    (item) =>
+      item.status === 'NOT_STARTED' ||
+      item.status === 'IN_PROGRESS' ||
+      item.status === 'PARTIAL',
+  ).length;
+
+  const planned = items.filter((item) => item.addSource === 'FROM_PLAN');
+  const unfinishedPlanned = planned.filter((item) => item.status !== 'COMPLETED').length;
+  // Свободная без плана: при наличии факта завершение всегда COMPLETED, не PARTIAL.
+  const canCompleteFully =
+    confirmedResults > 0 && (session.source === 'FREE' || unfinishedPlanned === 0);
+  const canCompletePartially =
+    confirmedResults > 0 && session.source !== 'FREE' && unfinishedPlanned > 0;
+
+  return {
+    confirmedResults,
+    completedItems,
+    partialItems,
+    remainingItems,
+    totalItems: items.length,
+    canCompleteFully,
+    canCompletePartially,
+    isEmpty: confirmedResults === 0,
+  };
+}

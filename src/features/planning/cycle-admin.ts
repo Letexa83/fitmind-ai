@@ -19,6 +19,7 @@ import { getProgram, listPrograms } from '@/database/repositories/programs-repos
 import type { PlanningCycle } from '@/domain/planning/schemas';
 import { scheduledWorkoutSchema } from '@/domain/schedule/schemas';
 import { appendScheduleEvent } from '@/features/schedule/event-draft';
+import { countSessionsForCycle } from '@/features/workout/protect-history';
 import { formatDisplayDate } from '@/utils/display-date';
 import { nowIsoUtc, toLocalDateString } from '@/utils/datetime';
 
@@ -29,6 +30,10 @@ const SIGNIFICANT_EVENT_TYPES = new Set([
   'REASON_UPDATED',
   'STARTED',
   'COMPLETED',
+  'PARTIALLY_COMPLETED',
+  'ABANDONED',
+  'REOPENED',
+  'MANUAL_RESULT_ENTERED',
 ]);
 
 export type CycleStats = {
@@ -74,7 +79,12 @@ export async function listCycleStatsForProgram(
     ).length;
     const cancelled = workouts.filter((workout) => workout.status === 'CANCELLED').length;
     const rescheduled = workouts.filter((workout) => workout.isRescheduled).length;
-    const completed = workouts.filter((workout) => workout.status === 'COMPLETED').length;
+    const completed = workouts.filter(
+      (workout) =>
+        workout.status === 'COMPLETED' ||
+        workout.status === 'PARTIALLY_COMPLETED' ||
+        workout.status === 'ABANDONED',
+    ).length;
     const excluded = workouts.filter((workout) => workout.status === 'EXCLUDED_FROM_PLAN').length;
     const activeDates = workouts
       .filter((workout) => workout.status !== 'EXCLUDED_FROM_PLAN')
@@ -109,8 +119,24 @@ export async function assessCycleDeletion(
   let significantHistory = false;
   let technicalEventCount = 0;
 
+  const factSessions = await countSessionsForCycle(db, cycleId);
+  if (factSessions > 0) {
+    return {
+      canDelete: false,
+      reasons: [`Есть фактические тренировки (${factSessions}).`],
+      workoutCount: workouts.length,
+      technicalEventCount: 0,
+      significantHistory: true,
+    };
+  }
+
   for (const workout of workouts) {
-    if (workout.status === 'IN_PROGRESS' || workout.status === 'COMPLETED') {
+    if (
+      workout.status === 'IN_PROGRESS' ||
+      workout.status === 'COMPLETED' ||
+      workout.status === 'PARTIALLY_COMPLETED' ||
+      workout.status === 'ABANDONED'
+    ) {
       significantHistory = true;
       reasons.push('Есть начатые или завершённые тренировки.');
       break;
@@ -361,7 +387,12 @@ export async function previewClearFuture(
   const cycleIds = new Set<string>();
   for (const workout of workouts) {
     cycleIds.add(workout.planningCycleId);
-    if (workout.status === 'IN_PROGRESS' || workout.status === 'COMPLETED') {
+    if (
+      workout.status === 'IN_PROGRESS' ||
+      workout.status === 'COMPLETED' ||
+      workout.status === 'PARTIALLY_COMPLETED' ||
+      workout.status === 'ABANDONED'
+    ) {
       protectedCount += 1;
       continue;
     }

@@ -1,10 +1,11 @@
 import { useCallback, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Text } from 'react-native-paper';
-import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Button, Text } from 'react-native-paper';
+import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 
 import { useScheduleActions, WorkoutActionRow } from '@/components/schedule-action-host';
+import { WorkoutStatusRow } from '@/components/workout-status-row';
 import {
   listScheduleEventReasons,
   listScheduleEvents,
@@ -12,15 +13,24 @@ import {
 import { getScheduledWorkout } from '@/database/repositories/scheduled-workouts-repository';
 import { SCHEDULE_EVENT_TYPE_LABEL, SCHEDULE_ORIGIN_LABEL } from '@/domain/schedule/constants';
 import type { ScheduleEvent, ScheduleEventReason } from '@/domain/schedule/schemas';
+import type { WorkoutSessionStatus } from '@/domain/workout/constants';
 import {
   hydrateScheduledWorkouts,
   type ScheduledWorkoutView,
 } from '@/features/schedule/load-workout-views';
-import { scheduleMark } from '@/features/schedule/status-mark';
+import {
+  findActiveSessionByScheduledWorkoutId,
+  getWorkoutSession,
+} from '@/database/repositories/workout-sessions-repository';
+import { isReopenableWorkoutSessionStatus } from '@/domain/workout/lifecycle';
+import { openOrStartScheduledWorkout } from '@/features/workout/open-or-start-scheduled';
+import { resolveUserFacingWorkoutStatus } from '@/features/workout/resolve-user-facing-status';
+import { reopenWorkoutSession } from '@/features/workout/reopen-session';
 import { useResolvedTheme } from '@/hooks/use-resolved-theme';
+import { toLocalDateString } from '@/utils/datetime';
 import { formatDisplayDateTimeFromIso, formatDisplayDateWithWeekday } from '@/utils/display-date';
 import { errorMessage } from '@/utils/error-message';
-import { oneParam } from '@/utils/route-params';
+import { appHref, oneParam } from '@/utils/route-params';
 
 type EventView = {
   event: ScheduleEvent;
@@ -37,6 +47,12 @@ export default function ScheduledWorkoutScreen() {
   const [missing, setMissing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [linkedSessionId, setLinkedSessionId] = useState<string | null>(null);
+  const [linkedSessionStatus, setLinkedSessionStatus] = useState<WorkoutSessionStatus | null>(
+    null,
+  );
+  const [linkedReopenable, setLinkedReopenable] = useState(false);
+  const [startBusy, setStartBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!workoutId) {
@@ -53,6 +69,22 @@ export default function ScheduledWorkoutScreen() {
     const [hydrated] = await hydrateScheduledWorkouts(db, [workout]);
     setView(hydrated ?? null);
     setMissing(hydrated === undefined);
+    const linked = await findActiveSessionByScheduledWorkoutId(db, workout.id);
+    setLinkedSessionId(linked?.id ?? null);
+    if (linked) {
+      const full = await getWorkoutSession(db, linked.id);
+      setLinkedSessionStatus(full?.status ?? linked.status);
+      setLinkedReopenable(
+        Boolean(
+          full &&
+            isReopenableWorkoutSessionStatus(full.status) &&
+            full.localDate === toLocalDateString(),
+        ),
+      );
+    } else {
+      setLinkedSessionStatus(null);
+      setLinkedReopenable(false);
+    }
 
     const rows = await listScheduleEvents(db, workout.id);
     const withReasons: EventView[] = [];
@@ -82,7 +114,12 @@ export default function ScheduledWorkoutScreen() {
   const actions = useScheduleActions(() => {
     void load();
   });
-  const mark = view ? scheduleMark(view.workout) : null;
+  const userStatus = view
+    ? resolveUserFacingWorkoutStatus({
+        scheduleStatus: view.workout.status,
+        sessionStatus: linkedSessionStatus,
+      })
+    : null;
 
   return (
     <View style={[styles.screen, { backgroundColor: palette.background }]}>
@@ -98,15 +135,18 @@ export default function ScheduledWorkoutScreen() {
               {view.templateName}
             </Text>
             <Text variant="bodyMedium" style={{ color: palette.textMuted }}>
-              {view.programName}
+              {view.cycleNumber != null
+                ? `${view.programName} · цикл ${view.cycleNumber}`
+                : view.programName}
             </Text>
             <Text variant="bodyLarge" style={{ color: palette.text }}>
               {formatDisplayDateWithWeekday(view.workout.localDate)}
             </Text>
-            {mark ? (
-              <Text variant="bodyMedium" style={{ color: mark.color }}>
-                {mark.label}
-              </Text>
+            {userStatus ? (
+              <WorkoutStatusRow
+                status={userStatus}
+                note={view.workout.isRescheduled ? 'перенесена' : null}
+              />
             ) : null}
             <Text variant="bodySmall" style={{ color: palette.textMuted }}>
               {SCHEDULE_ORIGIN_LABEL[view.workout.origin]}
@@ -132,6 +172,131 @@ export default function ScheduledWorkoutScreen() {
                 </View>
               ))
             )}
+            {view.workout.status === 'IN_PROGRESS' && linkedSessionId ? (
+              <Button
+                mode="contained"
+                onPress={() => router.push(appHref(`/workout/${linkedSessionId}`))}>
+                Продолжить тренировку
+              </Button>
+            ) : null}
+            {(view.workout.status === 'PLANNED' || view.workout.status === 'MISSED') &&
+            !linkedSessionId ? (
+              <Button
+                mode="contained"
+                disabled={startBusy}
+                onPress={() => {
+                  void (async () => {
+                    setStartBusy(true);
+                    setMessage(null);
+                    try {
+                      const result = await openOrStartScheduledWorkout(db, view.workout.id);
+                      if (result.blockedOpenSession) {
+                        Alert.alert(
+                          'Сейчас выполняется другая тренировка',
+                          `«${result.blockedOpenSession.title}». Её нужно продолжить или завершить — иначе эта плановая не начнётся.`,
+                          [
+                            { text: 'Отмена', style: 'cancel' },
+                            {
+                              text: 'К текущей',
+                              onPress: () =>
+                                router.push(appHref(`/workout/${result.blockedOpenSession!.id}`)),
+                            },
+                          ],
+                        );
+                        return;
+                      }
+                      router.push(appHref(`/workout/${result.session.id}`));
+                    } catch (error) {
+                      const text = errorMessage(error);
+                      if (text.includes('Подтвердите ранний старт')) {
+                        Alert.alert('Ранний старт', text, [
+                          { text: 'Отмена', style: 'cancel' },
+                          {
+                            text: 'Начать сейчас',
+                            onPress: () => {
+                              void openOrStartScheduledWorkout(db, view.workout.id, {
+                                confirmEarlyStart: true,
+                              }).then((result) => {
+                                if (!result.blockedOpenSession) {
+                                  router.push(appHref(`/workout/${result.session.id}`));
+                                }
+                              });
+                            },
+                          },
+                        ]);
+                      } else {
+                        setMessage(text);
+                      }
+                    } finally {
+                      setStartBusy(false);
+                    }
+                  })();
+                }}>
+                Начать тренировку
+              </Button>
+            ) : null}
+            {linkedSessionId &&
+            (view.workout.status === 'COMPLETED' ||
+              view.workout.status === 'PARTIALLY_COMPLETED' ||
+              view.workout.status === 'ABANDONED') ? (
+              <>
+                <Button
+                  mode="outlined"
+                  onPress={() => router.push(appHref(`/workout/${linkedSessionId}`))}>
+                  Открыть результат
+                </Button>
+                {linkedReopenable ? (
+                  <Button
+                    mode="contained"
+                    disabled={startBusy}
+                    onPress={() => {
+                      Alert.alert(
+                        'Возобновить тренировку?',
+                        'Все ранее записанные результаты будут сохранены.',
+                        [
+                          { text: 'Отмена', style: 'cancel' },
+                          {
+                            text: 'Возобновить',
+                            onPress: () => {
+                              void (async () => {
+                                setStartBusy(true);
+                                try {
+                                  const result = await reopenWorkoutSession(db, linkedSessionId);
+                                  if (result.kind === 'blocked_other_open') {
+                                    Alert.alert(
+                                      'Сейчас выполняется другая тренировка',
+                                      `«${result.openSession.title}». Сначала продолжите или завершите её — возобновление этой тренировки пока недоступно.`,
+                                      [
+                                        { text: 'Отмена', style: 'cancel' },
+                                        {
+                                          text: 'К текущей',
+                                          onPress: () =>
+                                            router.push(
+                                              appHref(`/workout/${result.openSession.id}`),
+                                            ),
+                                        },
+                                      ],
+                                    );
+                                    return;
+                                  }
+                                  router.push(appHref(`/workout/${result.session.id}`));
+                                  await load();
+                                } catch (error) {
+                                  setMessage(errorMessage(error));
+                                } finally {
+                                  setStartBusy(false);
+                                }
+                              })();
+                            },
+                          },
+                        ],
+                      );
+                    }}>
+                    Возобновить тренировку
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
             <WorkoutActionRow view={view} actions={actions} />
             <Pressable
               accessibilityRole="button"
@@ -193,9 +358,6 @@ export default function ScheduledWorkoutScreen() {
                 ))
               )
             ) : null}
-            <Text variant="bodySmall" style={{ color: palette.textMuted }}>
-              Старт тренировки — на следующем этапе.
-            </Text>
           </>
         )}
         {message ? (
