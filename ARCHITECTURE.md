@@ -4,7 +4,7 @@
 
 ## Сейчас
 
-Приложение — Expo SDK 58, React Native, TypeScript в строгом режиме, Expo Router, React Native Paper, Expo SQLite, Zod и Zustand. Версия продукта: 0.3.2 (код 3.3 + навигация; 0.3.3 после приёмки).
+Приложение — Expo SDK 58, React Native, TypeScript в строгом режиме, Expo Router, React Native Paper, Expo SQLite, Zod и Zustand. Версия продукта: **0.3.3** (этап 3.3 принят).
 
 Нижние вкладки: Сегодня, План (программы/циклы), Календарь (`PlanCalendarPanel` + фильтры сессии), Прогресс, ИИ-тренер. Справочники — stack-маршруты из Настроек (`directories/*`); вкладка «База» скрыта (`href: null`).
 
